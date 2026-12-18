@@ -2,7 +2,7 @@ import Foundation
 
 public enum AppConfig {
     /// Shared App Group identifier used by Main App, Home/Lock Screen Widgets, and Live Activities.
-    public static let appGroupID = "group.com.trashnow.app"
+    public static let appGroupID = "group.com.sg860422.trashnow"
 
     /// Free GitHub Pages static CDN base URL (automatically refreshed weekly by GitHub Actions).
     public static let staticBaseURL: URL? = URL(string: "https://sg860422.github.io/trashnow-tw")

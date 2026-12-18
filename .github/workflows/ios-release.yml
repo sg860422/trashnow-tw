@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - "ios/**"
+      - ".github/workflows/ios-release.yml"
   workflow_dispatch:
     inputs:
       upload_to_testflight:
@@ -25,7 +26,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Print default Cloud Xcode version
-        run: xcodebuild -version && xcrun simctl list runtimes
+        run: xcodebuild -version
 
       - name: Install XcodeGen
         run: brew install xcodegen
@@ -68,22 +69,20 @@ jobs:
 
       - name: Verify required Apple Developer secrets
         env:
+          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           P12: ${{ secrets.APPLE_DIST_CERT_P12_BASE64 }}
+          APP_PROF: ${{ secrets.APP_PROVISIONING_PROFILE_BASE64 }}
+          WIDGET_PROF: ${{ secrets.WIDGET_PROVISIONING_PROFILE_BASE64 }}
           API_KEY: ${{ secrets.APP_STORE_CONNECT_API_KEY_P8_BASE64 }}
           API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
-          ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
         run: |
-          if [ -z "$P12" ] || [ -z "$API_KEY" ] || [ -z "$API_KEY_ID" ] || [ -z "$ISSUER_ID" ]; then
-            echo "::error::Missing Apple Developer secrets. Please add APPLE_DIST_CERT_P12_BASE64, APPLE_DIST_CERT_PASSWORD, APP_PROVISIONING_PROFILE_BASE64, WIDGET_PROVISIONING_PROFILE_BASE64, APP_STORE_CONNECT_API_KEY_P8_BASE64, APP_STORE_CONNECT_API_KEY_ID, and APP_STORE_CONNECT_ISSUER_ID in GitHub Repository Settings -> Secrets."
+          if [ -z "$TEAM_ID" ] || [ -z "$P12" ] || [ -z "$APP_PROF" ] || [ -z "$WIDGET_PROF" ] || [ -z "$API_KEY" ] || [ -z "$API_KEY_ID" ]; then
+            echo "::error::Missing required Apple Developer secrets."
             exit 1
           fi
 
       - name: Install XcodeGen
         run: brew install xcodegen
-
-      - name: Generate Xcode project
-        working-directory: ios
-        run: xcodegen generate
 
       - name: Import Apple Distribution Certificate & Provisioning Profiles
         env:
@@ -98,15 +97,63 @@ jobs:
           security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
           security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
 
-          echo "$P12_BASE64" | base64 --decode > $RUNNER_TEMP/cert.p12
-          security import $RUNNER_TEMP/cert.p12 -P "$P12_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
-          security list-keychain -d user -s "$KEYCHAIN_PATH"
+          echo "$P12_BASE64" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -P "$P12_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security list-keychain -d user -s "$KEYCHAIN_PATH" login.keychain-db
 
-          mkdir -p ~/Library/MobileDevice/Provisioning\ Profiles
-          echo "$APP_PROFILE_BASE64" | base64 --decode > ~/Library/MobileDevice/Provisioning\ Profiles/app.mobileprovision
-          echo "$WIDGET_PROFILE_BASE64" | base64 --decode > ~/Library/MobileDevice/Provisioning\ Profiles/widget.mobileprovision
+          PROFILES_DIR="$HOME/Library/MobileDevice/Provisioning Profiles"
+          mkdir -p "$PROFILES_DIR"
 
-      - name: Archive & Export IPA
+          echo "$APP_PROFILE_BASE64" | base64 --decode > "$RUNNER_TEMP/app.mobileprovision"
+          echo "$WIDGET_PROFILE_BASE64" | base64 --decode > "$RUNNER_TEMP/widget.mobileprovision"
+
+          security cms -D -i "$RUNNER_TEMP/app.mobileprovision" > "$RUNNER_TEMP/app.plist"
+          security cms -D -i "$RUNNER_TEMP/widget.mobileprovision" > "$RUNNER_TEMP/widget.plist"
+
+          APP_UUID=$(/usr/libexec/PlistBuddy -c "Print :UUID" "$RUNNER_TEMP/app.plist")
+          APP_NAME=$(/usr/libexec/PlistBuddy -c "Print :Name" "$RUNNER_TEMP/app.plist")
+          WIDGET_UUID=$(/usr/libexec/PlistBuddy -c "Print :UUID" "$RUNNER_TEMP/widget.plist")
+          WIDGET_NAME=$(/usr/libexec/PlistBuddy -c "Print :Name" "$RUNNER_TEMP/widget.plist")
+
+          cp "$RUNNER_TEMP/app.mobileprovision" "$PROFILES_DIR/${APP_UUID}.mobileprovision"
+          cp "$RUNNER_TEMP/widget.mobileprovision" "$PROFILES_DIR/${WIDGET_UUID}.mobileprovision"
+
+          echo "APP_PROFILE_NAME=$APP_NAME" >> "$GITHUB_ENV"
+          echo "WIDGET_PROFILE_NAME=$WIDGET_NAME" >> "$GITHUB_ENV"
+          echo "Installed profiles: App='$APP_NAME' ($APP_UUID), Widget='$WIDGET_NAME' ($WIDGET_UUID)"
+
+      - name: Configure manual signing in project.yml & generate Xcode project
+        working-directory: ios
+        env:
+          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          BUILD_NUM: ${{ github.run_number }}
+        run: |
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+
+          p = Path("project.yml")
+          text = p.read_text(encoding="utf-8")
+          team_id = os.environ["TEAM_ID"]
+          app_profile = os.environ["APP_PROFILE_NAME"]
+          widget_profile = os.environ["WIDGET_PROFILE_NAME"]
+          build_num = os.environ["BUILD_NUM"]
+
+          text = text.replace('CURRENT_PROJECT_VERSION: "1"', f'CURRENT_PROJECT_VERSION: "{build_num}"')
+          text = text.replace(
+              "PRODUCT_BUNDLE_IDENTIFIER: com.sg860422.trashnow\n",
+              f'PRODUCT_BUNDLE_IDENTIFIER: com.sg860422.trashnow\n        DEVELOPMENT_TEAM: "{team_id}"\n        CODE_SIGN_STYLE: Manual\n        CODE_SIGN_IDENTITY: "Apple Distribution"\n        PROVISIONING_PROFILE_SPECIFIER: "{app_profile}"\n',
+          )
+          text = text.replace(
+              "PRODUCT_BUNDLE_IDENTIFIER: com.sg860422.trashnow.widgets\n",
+              f'PRODUCT_BUNDLE_IDENTIFIER: com.sg860422.trashnow.widgets\n        DEVELOPMENT_TEAM: "{team_id}"\n        CODE_SIGN_STYLE: Manual\n        CODE_SIGN_IDENTITY: "Apple Distribution"\n        PROVISIONING_PROFILE_SPECIFIER: "{widget_profile}"\n',
+          )
+          p.write_text(text, encoding="utf-8")
+          PY
+          xcodegen generate
+
+      - name: Archive & Export signed IPA
         working-directory: ios
         env:
           TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
@@ -116,8 +163,7 @@ jobs:
             -scheme TrashNow \
             -configuration Release \
             -destination 'generic/platform=iOS' \
-            -archivePath "$RUNNER_TEMP/TrashNow.xcarchive" \
-            DEVELOPMENT_TEAM="$TEAM_ID"
+            -archivePath "$RUNNER_TEMP/TrashNow.xcarchive"
 
           cat <<EOF > "$RUNNER_TEMP/ExportOptions.plist"
           <?xml version="1.0" encoding="UTF-8"?>
@@ -126,10 +172,19 @@ jobs:
           <dict>
             <key>method</key>
             <string>app-store-connect</string>
+            <key>signingStyle</key>
+            <string>manual</string>
             <key>teamID</key>
             <string>${TEAM_ID}</string>
             <key>uploadSymbols</key>
             <true/>
+            <key>provisioningProfiles</key>
+            <dict>
+              <key>com.sg860422.trashnow</key>
+              <string>${APP_PROFILE_NAME}</string>
+              <key>com.sg860422.trashnow.widgets</key>
+              <string>${WIDGET_PROFILE_NAME}</string>
+            </dict>
           </dict>
           </plist>
           EOF
@@ -148,8 +203,16 @@ jobs:
           mkdir -p ~/.appstoreconnect/private_keys
           echo "$API_KEY_BASE64" | base64 --decode > ~/.appstoreconnect/private_keys/AuthKey_${API_KEY_ID}.p8
           IPA_PATH=$(find "$RUNNER_TEMP/export" -name "*.ipa" | head -n 1)
-          xcrun altool --upload-app \
-            -f "$IPA_PATH" \
-            -t ios \
-            --apiKey "$API_KEY_ID" \
-            --apiIssuer "$ISSUER_ID"
+          echo "Uploading IPA: $IPA_PATH"
+          if [ -n "$ISSUER_ID" ]; then
+            xcrun altool --upload-app \
+              -f "$IPA_PATH" \
+              -t ios \
+              --apiKey "$API_KEY_ID" \
+              --apiIssuer "$ISSUER_ID"
+          else
+            xcrun altool --upload-app \
+              -f "$IPA_PATH" \
+              -t ios \
+              --apiKey "$API_KEY_ID"
+          fi
