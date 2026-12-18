@@ -142,12 +142,12 @@ jobs:
 
           text = text.replace('CURRENT_PROJECT_VERSION: "1"', f'CURRENT_PROJECT_VERSION: "{build_num}"')
           text = text.replace(
-              "PRODUCT_BUNDLE_IDENTIFIER: com.sg860422.trashnow\n",
-              f'PRODUCT_BUNDLE_IDENTIFIER: com.sg860422.trashnow\n        DEVELOPMENT_TEAM: "{team_id}"\n        CODE_SIGN_STYLE: Manual\n        CODE_SIGN_IDENTITY: "Apple Distribution"\n        PROVISIONING_PROFILE_SPECIFIER: "{app_profile}"\n',
+              "PRODUCT_BUNDLE_IDENTIFIER: tw.trashnow.app\n",
+              f'PRODUCT_BUNDLE_IDENTIFIER: tw.trashnow.app\n        DEVELOPMENT_TEAM: "{team_id}"\n        CODE_SIGN_STYLE: Manual\n        CODE_SIGN_IDENTITY: "Apple Distribution"\n        PROVISIONING_PROFILE_SPECIFIER: "{app_profile}"\n',
           )
           text = text.replace(
-              "PRODUCT_BUNDLE_IDENTIFIER: com.sg860422.trashnow.widgets\n",
-              f'PRODUCT_BUNDLE_IDENTIFIER: com.sg860422.trashnow.widgets\n        DEVELOPMENT_TEAM: "{team_id}"\n        CODE_SIGN_STYLE: Manual\n        CODE_SIGN_IDENTITY: "Apple Distribution"\n        PROVISIONING_PROFILE_SPECIFIER: "{widget_profile}"\n',
+              "PRODUCT_BUNDLE_IDENTIFIER: tw.trashnow.app.widgets\n",
+              f'PRODUCT_BUNDLE_IDENTIFIER: tw.trashnow.app.widgets\n        DEVELOPMENT_TEAM: "{team_id}"\n        CODE_SIGN_STYLE: Manual\n        CODE_SIGN_IDENTITY: "Apple Distribution"\n        PROVISIONING_PROFILE_SPECIFIER: "{widget_profile}"\n',
           )
           p.write_text(text, encoding="utf-8")
           PY
@@ -180,9 +180,9 @@ jobs:
             <true/>
             <key>provisioningProfiles</key>
             <dict>
-              <key>com.sg860422.trashnow</key>
+              <key>tw.trashnow.app</key>
               <string>${APP_PROFILE_NAME}</string>
-              <key>com.sg860422.trashnow.widgets</key>
+              <key>tw.trashnow.app.widgets</key>
               <string>${WIDGET_PROFILE_NAME}</string>
             </dict>
           </dict>
