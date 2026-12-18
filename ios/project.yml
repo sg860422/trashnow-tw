@@ -30,6 +30,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: tw.trashnow.app
+        TARGETED_DEVICE_FAMILY: "1"
         INFOPLIST_FILE: GarbageTruckApp/Info.plist
         CODE_SIGN_ENTITLEMENTS: GarbageTruckApp/TrashNow.entitlements
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
@@ -47,6 +48,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: tw.trashnow.app.widgets
+        TARGETED_DEVICE_FAMILY: "1"
         INFOPLIST_FILE: GarbageTruckWidgetExtension/Info.plist
         CODE_SIGN_ENTITLEMENTS: GarbageTruckWidgetExtension/TrashNowWidgetExtension.entitlements
         SKIP_INSTALL: YES
