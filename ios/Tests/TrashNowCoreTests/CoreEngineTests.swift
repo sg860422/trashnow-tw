@@ -228,4 +228,89 @@ struct CoreEngineTests {
         #expect(result.stops.count == 5)
         #expect(result.stops.first?.stop.id == "s-1")
     }
+
+    // MARK: - v1.1 Tests: Stay Duration, 7-Day Holiday Notice & 5-Min Catchable Rescue Stop
+
+    @Test("Stay duration correctly distinguishes short vs >=15min long-stay stops")
+    func stayDurationCalculation() {
+        let longStop = TrashStop(
+            id: "long", city: .taipei, district: "大安區", village: "", name: "長停站",
+            latitude: 25.0414, longitude: 121.5519, lineId: "L1", arrivalTime: "19:30", leaveTime: "19:50"
+        )
+        let shortStop = TrashStop(
+            id: "short", city: .taipei, district: "大安區", village: "", name: "短停站",
+            latitude: 25.0414, longitude: 121.5519, lineId: "L2", arrivalTime: "19:30", leaveTime: "19:35"
+        )
+        #expect(longStop.stayDurationMinutes == 20)
+        #expect(longStop.isLongStay)
+        #expect(shortStop.stayDurationMinutes == 5)
+        #expect(!shortStop.isLongStay)
+    }
+
+    @Test("Holiday resolver triggers 7-day advance warning for Lunar New Year")
+    func sevenDayAdvanceHolidayNotice() {
+        let holidays = [
+            HolidayRecord(date: "2027-02-05", name: "農曆除夕", isHoliday: true, collectionStatus: .adjusted, advice: "白天加強清運")
+        ]
+        let resolver = SpecialScheduleResolver(holidays: holidays)
+        // 5 days before Lunar New Year Eve (2027-01-31)
+        let banner = resolver.banner(for: .taipei, on: makeTaipeiDate(2027, 1, 31))
+        #expect(banner != nil)
+        #expect(banner?.shortTag == "5 天後異動")
+        #expect(banner?.severity == .warning)
+
+        // 8 days before -> should NOT trigger yet
+        let tooEarly = resolver.banner(for: .taipei, on: makeTaipeiDate(2027, 1, 28))
+        #expect(tooEarly == nil)
+    }
+
+    @Test("Fastest catchable rescue stop skips unreachable 1-min stop and picks catchable soonest within 5-min walk")
+    func fastestCatchableRescueStop() {
+        let stops: [TrashStop] = [
+            // 250m away (~4 min walk), arriving in 2 min -> IMPOSSIBLE to catch!
+            TrashStop(id: "too-soon", city: .taipei, district: "大安區", village: "", name: "趕不上", latitude: 25.0436, longitude: 121.5519, lineId: "L1", arrivalTime: "19:02", leaveTime: "19:04"),
+            // 50m away (~1 min walk), arriving in 40 min -> closest, but slow
+            TrashStop(id: "closest-slow", city: .taipei, district: "大安區", village: "", name: "最近但晚", latitude: 25.0418, longitude: 121.5519, lineId: "L2", arrivalTime: "19:40", leaveTime: "19:45"),
+            // 220m away (~3 min walk), arriving in 7 min -> CATCHABLE & SOONEST!
+            TrashStop(id: "rescue-winner", city: .taipei, district: "大安區", village: "", name: "急救最快站", latitude: 25.0433, longitude: 121.5519, lineId: "L3", arrivalTime: "19:07", leaveTime: "19:15"),
+            // 600m away (~8 min walk), arriving in 10 min -> outside 5-min walk radius!
+            TrashStop(id: "too-far", city: .taipei, district: "大安區", village: "", name: "走路超過5分", latitude: 25.0470, longitude: 121.5519, lineId: "L4", arrivalTime: "19:10", leaveTime: "19:15")
+        ]
+
+        // Friday 19:00
+        let res = ScheduleCalculator.nearestUpcomingStops(
+            from: stops,
+            nearLatitude: 25.0414,
+            nearLongitude: 121.5519,
+            limit: 5,
+            maxRescueWalkMinutes: 5,
+            now: makeTaipeiDate(2026, 12, 18, 19, 0)
+        )
+
+        #expect(res.fastestCatchable?.stop.id == "rescue-winner")
+        #expect(res.fastestCatchable?.minutesUntilArrival == 7)
+        #expect(res.fastestCatchable?.walkingMinutes ?? 99 <= 5)
+    }
+
+    @Test("Currently parked long-stay stop with enough remaining time wins as rescue stop")
+    func currentlyParkedStopIsCatchable() {
+        let stops: [TrashStop] = [
+            // 150m away (~2 min walk), arrived 18:55, leaves 19:15 -> 15 min remaining at 19:00!
+            TrashStop(id: "parked-long", city: .taipei, district: "大安區", village: "", name: "正在長停站", latitude: 25.0427, longitude: 121.5519, lineId: "L1", arrivalTime: "18:55", leaveTime: "19:15"),
+            // 50m away, arrives 19:25
+            TrashStop(id: "later", city: .taipei, district: "大安區", village: "", name: "晚點到", latitude: 25.0418, longitude: 121.5519, lineId: "L2", arrivalTime: "19:25", leaveTime: "19:30")
+        ]
+
+        let res = ScheduleCalculator.nearestUpcomingStops(
+            from: stops,
+            nearLatitude: 25.0414,
+            nearLongitude: 121.5519,
+            limit: 5,
+            now: makeTaipeiDate(2026, 12, 18, 19, 0)
+        )
+
+        #expect(res.fastestCatchable?.stop.id == "parked-long")
+        #expect(res.fastestCatchable?.isCurrentlyParked == true)
+        #expect(res.fastestCatchable?.remainingStayMinutes == 15)
+    }
 }

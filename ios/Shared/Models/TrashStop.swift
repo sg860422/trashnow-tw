@@ -20,6 +20,8 @@ public struct TrashStop: Codable, Identifiable, Hashable, Sendable {
     public let supportsLiveGPS: Bool
     /// Precomputed arrival time in minutes since 00:00 (or -1 if invalid) for O(1) filtering across 26k+ stops.
     public let arrivalTotalMinutes: Int
+    /// Precomputed departure time in minutes since 00:00 (or -1 if unknown).
+    public let leaveTotalMinutes: Int
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -69,6 +71,7 @@ public struct TrashStop: Codable, Identifiable, Hashable, Sendable {
         self.foodWasteDays = foodWasteDays
         self.supportsLiveGPS = supportsLiveGPS
         self.arrivalTotalMinutes = Self.parseTotalMinutes(arrivalTime)
+        self.leaveTotalMinutes = leaveTime.map(Self.parseTotalMinutes) ?? -1
     }
 
     public init(from decoder: Decoder) throws {
@@ -88,6 +91,7 @@ public struct TrashStop: Codable, Identifiable, Hashable, Sendable {
         foodWasteDays = try c.decodeIfPresent(WeekdayMask.self, forKey: .foodWasteDays) ?? .standardFiveDay
         supportsLiveGPS = try c.decodeIfPresent(Bool.self, forKey: .supportsLiveGPS) ?? city.supportsLiveGPS
         arrivalTotalMinutes = Self.parseTotalMinutes(arrivalTime)
+        leaveTotalMinutes = leaveTime.map(Self.parseTotalMinutes) ?? -1
     }
 
     private static func parseTotalMinutes(_ text: String) -> Int {
@@ -103,6 +107,19 @@ public struct TrashStop: Codable, Identifiable, Hashable, Sendable {
     public var arrivalHourMinute: (hour: Int, minute: Int)? {
         guard arrivalTotalMinutes >= 0 else { return nil }
         return (arrivalTotalMinutes / 60, arrivalTotalMinutes % 60)
+    }
+
+    /// Stay duration in minutes when official departure time is available (e.g. Taipei 99.7% coverage).
+    public var stayDurationMinutes: Int? {
+        guard arrivalTotalMinutes >= 0, leaveTotalMinutes >= 0 else { return nil }
+        var diff = leaveTotalMinutes - arrivalTotalMinutes
+        if diff < 0 { diff += 1440 }
+        return (diff > 0 && diff <= 360) ? diff : nil
+    }
+
+    /// True for generous fixed/long-stay stops (>= 15 minutes).
+    public var isLongStay: Bool {
+        (stayDurationMinutes ?? 0) >= 15
     }
 
     public var locationSubtitle: String {

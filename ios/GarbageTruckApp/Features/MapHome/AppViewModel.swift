@@ -14,6 +14,8 @@ final class AppViewModel {
     var stops: [TrashStop] = []
     /// Strictly capped at the 5 nearest stops whose scheduled time today has NOT passed yet.
     var nearbyUpcomingStops: [NearbyUpcomingStop] = []
+    /// Best rescue stop within a 5-minute walk that arrives soonest (or is parked & still catchable).
+    var fastestCatchableStop: FastestCatchableStop?
     var hasUpcomingToday: Bool = true
     var selectedStop: TrashStop?
     var favoriteStopIDs: Set<String> = AppGroupStore.shared.favoriteStopIDs
@@ -89,10 +91,12 @@ final class AppViewModel {
         return LiveTruckService.shared.evaluateTrust(for: stop, snapshot: liveSnapshot, now: now)
     }
 
-    /// Map pins strictly limited to the 5 nearest upcoming stops (+ selectedStop if chosen via search).
-    /// Prevents MapKit from ever freezing with 4,000–26,500 annotations!
+    /// Map pins strictly limited to the 5 nearest upcoming stops + fastest catchable rescue stop (+ selectedStop if searched).
     var visibleMapStops: [TrashStop] {
         var result = nearbyUpcomingStops.map(\.stop)
+        if let rescue = fastestCatchableStop?.stop, !result.contains(where: { $0.id == rescue.id }) {
+            result.insert(rescue, at: 0)
+        }
         if let selected = selectedStop, !result.contains(where: { $0.id == selected.id }) {
             result.insert(selected, at: 0)
         }
@@ -253,6 +257,7 @@ final class AppViewModel {
         }.value
 
         nearbyUpcomingStops = result.stops
+        fastestCatchableStop = result.fastestCatchable
         hasUpcomingToday = result.hasUpcomingToday
 
         if autoSelectFirst, let first = result.stops.first?.stop {
@@ -260,7 +265,11 @@ final class AppViewModel {
         }
 
         if fitCameraToAllFive {
-            frameCamera(userCoord: locationService.lastCoordinate, stops: result.stops.map(\.stop))
+            var frameStops = result.stops.map(\.stop)
+            if let rescue = result.fastestCatchable?.stop, !frameStops.contains(where: { $0.id == rescue.id }) {
+                frameStops.append(rescue)
+            }
+            frameCamera(userCoord: locationService.lastCoordinate, stops: frameStops)
         }
     }
 
@@ -293,6 +302,18 @@ final class AppViewModel {
                 self.syncAppGroupSnapshot()
             }
         }
+    }
+
+    /// Opens native Apple Maps directly in Walking Directions mode to the given garbage truck stop.
+    func openAppleMapsWalkingNavigation(to stop: TrashStop) {
+        triggerHaptic(.light)
+        let coordinate = CLLocationCoordinate2D(latitude: stop.latitude, longitude: stop.longitude)
+        let placemark = MKPlacemark(coordinate: coordinate)
+        let mapItem = MKMapItem(placemark: placemark)
+        mapItem.name = "\(stop.name)（垃圾車 \(stop.arrivalTime)）"
+        mapItem.openInMaps(launchOptions: [
+            MKLaunchOptionsDirectionsModeKey: MKLaunchOptionsDirectionsModeWalking
+        ])
     }
 
     func toggleFavorite(_ stop: TrashStop) {

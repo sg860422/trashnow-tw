@@ -3,60 +3,38 @@ import SwiftUI
 
 struct MapHomeView: View {
     @Bindable var viewModel: AppViewModel
-    @State private var selectedDetent: PresentationDetent = .fraction(0.48)
+    @State private var selectedDetent: PresentationDetent = .fraction(0.46)
 
     var body: some View {
         ZStack(alignment: .top) {
-            // 1. Full-screen native Apple MapKit — strictly renders at most 5 nearest upcoming stops!
+            // 1. Full-screen native Apple MapKit — strictly renders nearest 5 upcoming stops + ⚡ fastest catchable rescue stop!
             Map(position: $viewModel.cameraPosition) {
                 UserAnnotation()
 
                 ForEach(Array(viewModel.visibleMapStops.enumerated()), id: \.element.id) { index, stop in
                     let isSelected = viewModel.selectedStop?.id == stop.id
                     let isFavorite = viewModel.favoriteStopIDs.contains(stop.id)
+                    let isRescue = viewModel.fastestCatchableStop?.stop.id == stop.id
+                    let isRescueParked = isRescue && (viewModel.fastestCatchableStop?.isCurrentlyParked == true)
 
                     Annotation("", coordinate: CLLocationCoordinate2D(latitude: stop.latitude, longitude: stop.longitude)) {
                         Button {
                             Task { await viewModel.selectStop(stop, centerMap: true) }
                         } label: {
-                            VStack(spacing: 2) {
-                                HStack(spacing: 4) {
-                                    Image(systemName: isFavorite ? "star.fill" : "truck.box.fill")
-                                        .font(.system(size: isSelected ? 11 : 10, weight: .bold))
-                                    Text(stop.arrivalTime)
-                                        .font(.system(size: isSelected ? 13 : 11, weight: .bold, design: .rounded))
-                                        .monospacedDigit()
-                                }
-                                .padding(.horizontal, isSelected ? 10 : 8)
-                                .padding(.vertical, isSelected ? 6 : 4)
-                                .background(
-                                    isSelected
-                                        ? Color.accentColor
-                                        : (isFavorite ? Color.orange : Color(.systemBackground)),
-                                    in: Capsule()
-                                )
-                                .foregroundStyle(isSelected || isFavorite ? .white : .primary)
-                                .overlay(
-                                    Capsule()
-                                        .stroke(isSelected ? Color.white : Color.accentColor.opacity(0.35), lineWidth: isSelected ? 2 : 1)
-                                )
-                                .shadow(color: .black.opacity(isSelected ? 0.28 : 0.16), radius: isSelected ? 6 : 3, y: 2)
-
-                                // Tiny pointer dot anchored to exact coordinate
-                                Circle()
-                                    .fill(isSelected ? Color.accentColor : Color(.systemBackground))
-                                    .frame(width: 7, height: 7)
-                                    .overlay(Circle().stroke(Color.accentColor, lineWidth: 1.5))
-                            }
-                            .scaleEffect(isSelected ? 1.08 : 1.0)
-                            .animation(.spring(response: 0.25, dampingFraction: 0.78), value: isSelected)
+                            mapPinLabel(
+                                stop: stop,
+                                isSelected: isSelected,
+                                isFavorite: isFavorite,
+                                isRescue: isRescue,
+                                isRescueParked: isRescueParked
+                            )
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("第 \(index + 1) 近清運點 \(stop.name)，表定 \(stop.arrivalTime)")
+                        .accessibilityLabel(accessibilityText(for: stop, index: index, isRescue: isRescue))
                     }
                 }
 
-                // Live GPS trucks within 3 km (rendered only when live feed is active)
+                // Live GPS trucks within 3 km
                 ForEach(viewModel.visibleLiveTrucks) { truck in
                     Annotation(truck.car, coordinate: CLLocationCoordinate2D(latitude: truck.lat, longitude: truck.lng)) {
                         ZStack {
@@ -78,10 +56,9 @@ struct MapHomeView: View {
             }
             .ignoresSafeArea()
 
-            // 2. Minimal Floating Top Controls + Status Pill + Conditional Holiday/Typhoon Banner
+            // 2. Minimal Floating Top Controls + Status Pill + Conditional 7-Day Holiday/Typhoon Banner
             VStack(spacing: 8) {
                 HStack(spacing: 8) {
-                    // Quick City Picker Pill
                     Menu {
                         ForEach(CityCode.allCases) { city in
                             Button {
@@ -104,7 +81,6 @@ struct MapHomeView: View {
                     }
                     .foregroundStyle(.primary)
 
-                    // Search Address / Stop Capsule
                     Button {
                         viewModel.isSearchPresented = true
                     } label: {
@@ -124,7 +100,6 @@ struct MapHomeView: View {
                     }
                     .buttonStyle(.plain)
 
-                    // Single-shot Locate Button
                     Button {
                         Task { await viewModel.locateUserAndSelectNearest() }
                     } label: {
@@ -142,9 +117,8 @@ struct MapHomeView: View {
                         .shadow(color: .black.opacity(0.08), radius: 6, y: 2)
                     }
                     .foregroundStyle(.primary)
-                    .accessibilityLabel("重新定位附近 5 個未過站清運點")
+                    .accessibilityLabel("重新定位附近清運點")
 
-                    // Settings Button
                     Button {
                         viewModel.isSettingsPresented = true
                     } label: {
@@ -155,10 +129,9 @@ struct MapHomeView: View {
                             .shadow(color: .black.opacity(0.08), radius: 6, y: 2)
                     }
                     .foregroundStyle(.primary)
-                    .accessibilityLabel("設定")
+                    .accessibilityLabel("設定與一週班表")
                 }
 
-                // Subtle non-blocking status pill showing 5-stop filter state
                 if viewModel.isLocatingUser || viewModel.isLoadingCity {
                     HStack(spacing: 6) {
                         ProgressView()
@@ -179,7 +152,7 @@ struct MapHomeView: View {
                         .background(.ultraThinMaterial, in: Capsule())
                 }
 
-                // Special Holiday / Typhoon Alert Banner
+                // Special 7-Day Advance Holiday / Typhoon Alert Banner (hidden when no active notice)
                 if let banner = viewModel.activeSpecialBanner {
                     SpecialAlertBannerView(banner: banner)
                 }
@@ -187,11 +160,11 @@ struct MapHomeView: View {
             .padding(.horizontal, 14)
             .padding(.top, 8)
         }
-        // 3. Persistent Apple Maps–style 3-Detent Bottom Sheet
+        // 3. Persistent Apple Maps–style Bottom Sheet (leaner without weekly table!)
         .sheet(isPresented: .constant(true)) {
             StopSummarySheetContent(viewModel: viewModel)
-                .presentationDetents([.height(176), .fraction(0.48), .large], selection: $selectedDetent)
-                .presentationBackgroundInteraction(.enabled(upThrough: .fraction(0.48)))
+                .presentationDetents([.height(176), .fraction(0.46), .fraction(0.72)], selection: $selectedDetent)
+                .presentationBackgroundInteraction(.enabled(upThrough: .fraction(0.46)))
                 .presentationDragIndicator(.visible)
                 .presentationCornerRadius(26)
                 .interactiveDismissDisabled()
@@ -205,6 +178,83 @@ struct MapHomeView: View {
                     SettingsSheet(viewModel: viewModel)
                 }
         }
+    }
+
+    @ViewBuilder
+    private func mapPinLabel(
+        stop: TrashStop,
+        isSelected: Bool,
+        isFavorite: Bool,
+        isRescue: Bool,
+        isRescueParked: Bool
+    ) -> some View {
+        let rescueOrange = Color(red: 0.96, green: 0.48, blue: 0.06)
+        let bgColor: Color = {
+            if isRescue { return rescueOrange }
+            if isSelected { return Color.accentColor }
+            if isFavorite { return Color.orange }
+            return Color(.systemBackground)
+        }()
+        let fgColor: Color = (isRescue || isSelected || isFavorite) ? .white : .primary
+        let iconName: String = {
+            if isRescue { return "bolt.fill" }
+            if isFavorite { return "star.fill" }
+            return "truck.box.fill"
+        }()
+
+        VStack(spacing: 2) {
+            HStack(spacing: 4) {
+                Image(systemName: iconName)
+                    .font(.system(size: (isSelected || isRescue) ? 11 : 10, weight: .bold))
+
+                Text(isRescueParked ? "停靠中" : stop.arrivalTime)
+                    .font(.system(size: (isSelected || isRescue) ? 13 : 11, weight: .bold, design: .rounded))
+                    .monospacedDigit()
+
+                // Show stay duration directly on map pin for generous >= 15 min long-stay stops
+                if stop.isLongStay, let stay = stop.stayDurationMinutes {
+                    Text("停\(stay)分")
+                        .font(.system(size: 10, weight: .semibold))
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 1)
+                        .background(
+                            (isRescue || isSelected || isFavorite)
+                                ? Color.white.opacity(0.22)
+                                : Color.accentColor.opacity(0.14),
+                            in: Capsule()
+                        )
+                }
+            }
+            .padding(.horizontal, (isSelected || isRescue) ? 10 : 8)
+            .padding(.vertical, (isSelected || isRescue) ? 6 : 4)
+            .background(bgColor, in: Capsule())
+            .foregroundStyle(fgColor)
+            .overlay(
+                Capsule()
+                    .stroke(
+                        isSelected ? Color.white : (isRescue ? Color.white.opacity(0.9) : Color.accentColor.opacity(0.35)),
+                        lineWidth: (isSelected || isRescue) ? 2 : 1
+                    )
+            )
+            .shadow(
+                color: isRescue ? rescueOrange.opacity(0.45) : .black.opacity(isSelected ? 0.28 : 0.16),
+                radius: (isSelected || isRescue) ? 7 : 3,
+                y: 2
+            )
+
+            Circle()
+                .fill(bgColor)
+                .frame(width: 7, height: 7)
+                .overlay(Circle().stroke(isRescue ? rescueOrange : Color.accentColor, lineWidth: 1.5))
+        }
+        .scaleEffect(isSelected ? 1.1 : (isRescue ? 1.05 : 1.0))
+        .animation(.spring(response: 0.25, dampingFraction: 0.78), value: isSelected)
+    }
+
+    private func accessibilityText(for stop: TrashStop, index: Int, isRescue: Bool) -> String {
+        let prefix = isRescue ? "步行 5 分鐘內最快趕得上的清運點" : "第 \(index + 1) 近清運點"
+        let stay = stop.stayDurationMinutes.map { "，停留 \($0) 分鐘" } ?? ""
+        return "\(prefix) \(stop.name)，表定 \(stop.arrivalTime)\(stay)"
     }
 }
 
@@ -236,12 +286,6 @@ private struct SpecialAlertBannerView: View {
                     .lineLimit(2)
             }
             Spacer(minLength: 0)
-
-            if let url = banner.sourceUrl {
-                Link("公告", destination: url)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(tint)
-            }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)

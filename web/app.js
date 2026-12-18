@@ -11,6 +11,7 @@ import {
   formatHHmm,
   nearestCityCode,
   resolveSpecialBanner,
+  stayDurationMinutes,
 } from "./engine.js";
 
 const STORAGE = {
@@ -32,6 +33,7 @@ const state = {
   city: localStorage.getItem(STORAGE.city) || "taipei",
   stops: [],
   nearbyFive: [],
+  fastestCatchable: null,
   hasUpcomingToday: true,
   selectedStop: null,
   favorites: new Set(JSON.parse(localStorage.getItem(STORAGE.favs) || "[]")),
@@ -107,6 +109,7 @@ async function loadCity(cityCode, centerToStop = true) {
   const refLng = state.userCoord?.lng ?? CITIES[cityCode].lng;
   const res = findNearestUpcomingStops(stops, refLat, refLng, 5, new Date(), state.holidays, state.liveAlerts);
   state.nearbyFive = res.stops;
+  state.fastestCatchable = res.fastestCatchable;
   state.hasUpcomingToday = res.hasUpcomingToday;
 
   const chosen = res.stops[0]?.stop || stops[0] || null;
@@ -114,6 +117,7 @@ async function loadCity(cityCode, centerToStop = true) {
 
   if (chosen && centerToStop) {
     const pts = res.stops.map((x) => [x.stop.la, x.stop.lo]);
+    if (res.fastestCatchable) pts.push([res.fastestCatchable.stop.la, res.fastestCatchable.stop.lo]);
     if (state.userCoord) pts.push([state.userCoord.lat, state.userCoord.lng]);
     if (pts.length > 1) {
       map.fitBounds(pts, { paddingTopLeft: [36, 90], paddingBottomRight: [36, 360], maxZoom: 16 });
@@ -143,10 +147,13 @@ function findNearestStop(lat, lng, list = state.stops) {
   return best;
 }
 
-/** Strictly renders ONLY the 5 nearest upcoming stops (+ selectedStop if searched) for ultra-smooth 60fps. */
+/** Strictly renders nearest 5 upcoming stops + ⚡ fastest catchable rescue stop (+ selectedStop if searched). */
 function renderVisibleStops() {
   stopLayer.clearLayers();
   const displayList = state.nearbyFive.map((x) => x.stop);
+  if (state.fastestCatchable && !displayList.some((s) => s.id === state.fastestCatchable.stop.id)) {
+    displayList.unshift(state.fastestCatchable.stop);
+  }
   if (state.selectedStop && !displayList.some((s) => s.id === state.selectedStop.id)) {
     displayList.unshift(state.selectedStop);
   }
@@ -154,15 +161,20 @@ function renderVisibleStops() {
   for (const stop of displayList) {
     const isSel = state.selectedStop?.id === stop.id;
     const isFav = state.favorites.has(stop.id);
-    const bg = isSel ? "#1A9E61" : isFav ? "#FF9500" : "#FFFFFF";
-    const fg = isSel || isFav ? "#FFFFFF" : "#111214";
+    const isRescue = state.fastestCatchable?.stop.id === stop.id;
+    const stay = stayDurationMinutes(stop);
+    const stayTag = stay && stay >= 15 ? `・停${stay}分` : "";
+    const bg = isRescue ? "#F57A0F" : isSel ? "#1A9E61" : isFav ? "#FF9500" : "#FFFFFF";
+    const fg = isRescue || isSel || isFav ? "#FFFFFF" : "#111214";
+    const prefix = isRescue ? "⚡ " : isFav ? "★ " : "";
+    const timeLabel = isRescue && state.fastestCatchable?.isCurrentlyParked ? "停靠中" : stop.a;
     const icon = L.divIcon({
       className: "",
-      html: `<div style="background:${bg};color:${fg};border:2px solid ${isSel ? "#FFF" : "#1A9E61"};padding:3px 8px;border-radius:999px;font-size:12px;font-weight:700;white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,0.22);font-variant-numeric:tabular-nums;">${isFav ? "★ " : ""}${escapeHtml(stop.a)}</div>`,
-      iconSize: [58, 26],
-      iconAnchor: [29, 13],
+      html: `<div style="background:${bg};color:${fg};border:2px solid ${isSel || isRescue ? "#FFF" : "#1A9E61"};padding:3px 9px;border-radius:999px;font-size:12px;font-weight:700;white-space:nowrap;box-shadow:0 3px 10px ${isRescue ? "rgba(245,122,15,0.45)" : "rgba(0,0,0,0.22)"};font-variant-numeric:tabular-nums;">${prefix}${escapeHtml(timeLabel)}${stayTag}</div>`,
+      iconSize: [74, 28],
+      iconAnchor: [37, 14],
     });
-    const marker = L.marker([stop.la, stop.lo], { icon, zIndexOffset: isSel ? 900 : isFav ? 500 : 100 });
+    const marker = L.marker([stop.la, stop.lo], { icon, zIndexOffset: isRescue ? 950 : isSel ? 900 : isFav ? 500 : 100 });
     marker.on("click", () => selectStop(stop, true));
     marker.addTo(stopLayer);
   }
@@ -229,7 +241,6 @@ function renderSpecialBanner() {
       <div class="banner-title">${escapeHtml(banner.title)}</div>
       <div class="banner-msg">${escapeHtml(banner.message)}</div>
     </div>
-    <a href="${escapeHtml(banner.sourceUrl)}" target="_blank" rel="noopener">公告</a>
   `;
 }
 
@@ -250,13 +261,12 @@ function renderSheet() {
   const isReminding = state.reminderStopId === stop.id;
   const cityMeta = CITIES[stop.c] || CITIES.taipei;
   const locText = [cityMeta.displayName, stop.d, stop.v].filter(Boolean).join(" ");
+  const stay = stayDurationMinutes(stop);
+  const rescue = state.fastestCatchable;
+  const isRescueParked = rescue?.stop.id === stop.id && rescue?.isCurrentlyParked;
+  const appleMapsUrl = `https://maps.apple.com/?daddr=${stop.la},${stop.lo}&dirflg=w`;
 
-  const weekRows = computeWeeklySchedule(stop, now);
-  const nearby = state.stops
-    .filter((s) => s.id !== stop.id)
-    .map((s) => ({ stop: s, meters: distanceMeters(stop.la, stop.lo, s.la, s.lo) }))
-    .sort((a, b) => a.meters - b.meters)
-    .slice(0, 5);
+  const quickStops = state.nearbyFive.filter((x) => x.stop.id !== rescue?.stop.id);
 
   sheetContent.innerHTML = `
     <div class="stop-header">
@@ -277,15 +287,26 @@ function renderSheet() {
 
     <div class="hero-row">
       <div>
-        <div class="hero-label">${info.isToday ? "下一班垃圾車" : info.isPassedToday ? "今日已過站・下次收運" : "今日停收・下次收運"}</div>
+        <div class="hero-label" style="${isRescueParked ? "color:#F57A0F;font-weight:700" : ""}">
+          ${isRescueParked ? "垃圾車停靠中・趕快出門！" : info.isToday ? "下一班垃圾車" : info.isPassedToday ? "今日已過站・下次收運" : "今日停收・下次收運"}
+        </div>
         <div class="hero-time-line">
-          <span class="hero-countdown">${escapeHtml(formatCountdown(now, info.arrivalDate))}</span>
+          <span class="hero-countdown" style="${isRescueParked ? "color:#F57A0F" : ""}">
+            ${isRescueParked && rescue?.remainingStayMinutes ? `剩 ${rescue.remainingStayMinutes} 分離開` : escapeHtml(formatCountdown(now, info.arrivalDate))}
+          </span>
           <span class="hero-scheduled">表定 ${escapeHtml(stop.a)}</span>
         </div>
+        ${
+          stay
+            ? `<div style="margin-top:4px;font-size:12px;font-weight:600;color:${stay >= 15 ? "#1A9E61" : "var(--text-secondary)"}">${
+                stay >= 15 ? "⏳ 寬裕長停" : "⏱ 停留約"
+              } ${stay} 分鐘${stop.lv ? `（${escapeHtml(stop.a)}–${escapeHtml(stop.lv)}）` : ""}</div>`
+            : ""
+        }
       </div>
       <div class="depart-col">
         <span class="walk-label">🚶 步行約 ${walkMins} 分</span>
-        ${info.isToday ? `<span class="depart-badge">建議 ${formatHHmm(info.suggestedDeparture)} 出門</span>` : ""}
+        ${info.isToday && !isRescueParked ? `<span class="depart-badge">建議 ${formatHHmm(info.suggestedDeparture)} 出門</span>` : ""}
       </div>
     </div>
 
@@ -301,70 +322,55 @@ function renderSheet() {
       </div>
       <div class="recycle-sub">${escapeHtml(displaySummary.recycleSubtitle)}</div>
       ${displaySummary.extraNote ? `<div class="recycle-extra">${escapeHtml(displaySummary.extraNote)}</div>` : ""}
-      <div class="status-chips">
-        <span class="status-chip ${displaySummary.hasGeneralTrash ? "on" : ""}" style="--chip-color:#D98A0B">
-          ${displaySummary.hasGeneralTrash ? "✓" : "－"} 一般垃圾
-        </span>
-        <span class="status-chip ${displaySummary.hasFoodWaste ? "on" : ""}" style="--chip-color:#8B5E3C">
-          ${displaySummary.hasFoodWaste ? "✓" : "－"} 廚餘
-        </span>
-        <span class="status-chip ${displaySummary.hasRecycling ? "on" : ""}" style="--chip-color:${tone.color}">
-          ${displaySummary.hasRecycling ? "✓" : "－"} 資源回收
-        </span>
-      </div>
+      ${
+        displaySummary.isCollectionDay && !displaySummary.hasRecycling
+          ? `<div style="font-size:12px;font-weight:700;color:#D98A0B">⚠️ 今日無資源回收車，請勿提回收物下樓</div>`
+          : ""
+      }
     </button>
 
-    <div class="action-row">
-      <button id="reminderBtn" class="action-btn primary" type="button">
-        ${isReminding ? "🔔 倒數提醒中（點此取消）" : "🔔 提前 10 分鐘提醒"}
-      </button>
-      <button id="expandWeekBtn" class="action-btn secondary" type="button">
-        ${state.sheetState === "expanded" ? "▾ 收合班表" : "📅 一週班表與附近站"}
-      </button>
-    </div>
-
-    <hr class="section-divider" />
-
-    <h3 class="section-heading">一週清運與回收表</h3>
-    <div class="week-list">
-      ${weekRows
-        .map((row) => {
-          const rt = TONE_STYLE[row.summary.tone] || TONE_STYLE.restDay;
-          return `
-            <div class="week-row ${row.isToday ? "today" : ""}">
-              <span class="week-day">${row.label}</span>
-              <span class="week-title" style="color:${row.summary.isCollectionDay ? rt.color : "var(--text-secondary)"}">
-                ${escapeHtml(row.summary.recycleTitle)}
-              </span>
-              <span class="week-time">${row.summary.isCollectionDay ? escapeHtml(stop.a) : "停收"}</span>
-            </div>
-          `;
-        })
-        .join("")}
-    </div>
-
     ${
-      nearby.length
+      rescue || quickStops.length
         ? `
-      <h3 class="section-heading" style="margin-top:16px">附近替代清運點</h3>
-      <div class="alt-list">
-        ${nearby
-          .map(
-            (n) => `
-          <button class="alt-btn" data-stop-id="${escapeHtml(n.stop.id)}" type="button">
-            <div>
-              <div class="alt-name">${escapeHtml(n.stop.n)}</div>
-              <div class="alt-sub">表定 ${escapeHtml(n.stop.a)} · 約 ${Math.round(n.meters)} 公尺</div>
-            </div>
-            <span style="color:var(--text-tertiary)">▸</span>
-          </button>
-        `
-          )
-          .join("")}
+      <div style="margin-top:12px">
+        <div style="font-size:12px;font-weight:600;color:var(--text-secondary);margin-bottom:6px">
+          ${state.hasUpcomingToday ? "附近未過站・一鍵切換" : "附近最近 5 點（下次收運）"}
+        </div>
+        <div class="chip-row" style="padding:0">
+          ${
+            rescue
+              ? `<button class="filter-chip" data-quick-stop="${escapeHtml(rescue.stop.id)}" type="button"
+                  style="background:${stop.id === rescue.stop.id ? "#F57A0F" : "rgba(245,122,15,0.14)"};color:${stop.id === rescue.stop.id ? "#FFF" : "#F57A0F"};border:1px solid rgba(245,122,15,0.45);border-radius:12px;padding:8px 10px;text-align:left">
+                  <div>⚡ ${rescue.isCurrentlyParked ? "停靠中" : `最快 ${escapeHtml(rescue.stop.a)}`} · 走${rescue.walkingMinutes}分</div>
+                  <div style="font-size:11px;opacity:0.85;max-width:120px;overflow:hidden;text-overflow:ellipsis">${escapeHtml(rescue.stop.n)}</div>
+                </button>`
+              : ""
+          }
+          ${quickStops
+            .map(
+              (x) => `
+            <button class="filter-chip ${stop.id === x.stop.id ? "active" : ""}" data-quick-stop="${escapeHtml(x.stop.id)}" type="button"
+              style="border-radius:12px;padding:8px 10px;text-align:left">
+              <div>${escapeHtml(x.stop.a)} · ${Math.round(x.meters)}m</div>
+              <div style="font-size:11px;opacity:0.8;max-width:110px;overflow:hidden;text-overflow:ellipsis">${escapeHtml(x.stop.n)}</div>
+            </button>
+          `
+            )
+            .join("")}
+        </div>
       </div>
     `
         : ""
     }
+
+    <div style="margin-top:12px;display:flex;flex-direction:column;gap:8px">
+      <a href="${appleMapsUrl}" target="_blank" rel="noopener" class="action-btn primary" style="text-decoration:none">
+        🚶 步行導航至此清運點（Apple 地圖）
+      </a>
+      <button id="reminderBtn" class="action-btn secondary" type="button">
+        ${isReminding ? "🔔 倒數提醒中（點此取消）" : "🔔 提前 10 分鐘提醒"}
+      </button>
+    </div>
   `;
 
   document.getElementById("favToggleBtn")?.addEventListener("click", () => {
@@ -376,20 +382,12 @@ function renderSheet() {
   });
 
   document.getElementById("openRecycleCardBtn")?.addEventListener("click", openRecycleModal);
-
-  document.getElementById("expandWeekBtn")?.addEventListener("click", () => {
-    setSheetState(state.sheetState === "expanded" ? "half" : "expanded");
-  });
-
   document.getElementById("reminderBtn")?.addEventListener("click", () => toggleWebReminder(stop, info));
 
-  sheetContent.querySelectorAll(".alt-btn").forEach((btn) => {
+  sheetContent.querySelectorAll("[data-quick-stop]").forEach((btn) => {
     btn.addEventListener("click", () => {
-      const target = state.stops.find((s) => s.id === btn.dataset.stopId);
-      if (target) {
-        selectStop(target, true);
-        setSheetState("half");
-      }
+      const target = state.stops.find((s) => s.id === btn.dataset.quickStop);
+      if (target) selectStop(target, true);
     });
   });
 }
@@ -568,16 +566,34 @@ function renderSearchModal() {
 
 function renderSettingsModal() {
   const body = document.getElementById("settingsBody");
-  const cityMeta = CITIES[state.city];
+  const stop = state.selectedStop;
+  const weekRows = stop ? computeWeeklySchedule(stop, new Date()) : [];
   body.innerHTML = `
-    <div class="list-card" style="background:rgba(26,158,97,0.12);border:1px solid rgba(26,158,97,0.28)">
-      <strong style="font-size:14.5px;color:#1A9E61">📱 加到 iPhone 主畫面（像原生 App 一樣使用）</strong>
-      <div class="tip-text">
-        1. 用 iPhone <strong>Safari</strong> 開啟本頁<br/>
-        2. 點底部中間的「<strong>分享</strong>」按鈕（方框＋向上箭頭）<br/>
-        3. 往下滑點「<strong>加入主畫面</strong>」→ 按「新增」即可免裝 App Store 全螢幕使用！
+    ${
+      stop
+        ? `
+      <div class="list-card">
+        <strong style="font-size:15px">📅 一週清運與回收表（${escapeHtml(stop.n)}）</strong>
+        <div class="week-list" style="margin-top:6px">
+          ${weekRows
+            .map((row) => {
+              const rt = TONE_STYLE[row.summary.tone] || TONE_STYLE.restDay;
+              return `
+                <div class="week-row ${row.isToday ? "today" : ""}" style="background:var(--surface)">
+                  <span class="week-day">${row.label}</span>
+                  <span class="week-title" style="color:${row.summary.isCollectionDay ? rt.color : "var(--text-secondary)"}">
+                    ${escapeHtml(row.summary.recycleTitle)}
+                  </span>
+                  <span class="week-time">${row.summary.isCollectionDay ? escapeHtml(stop.a) : "停收"}</span>
+                </div>
+              `;
+            })
+            .join("")}
+        </div>
       </div>
-    </div>
+    `
+        : ""
+    }
 
     <div class="list-card">
       <div class="list-card-row">
@@ -593,27 +609,13 @@ function renderSettingsModal() {
             .join("")}
         </select>
       </div>
-      <div class="tip-text">系統會自動把「步行時間＋緩衝時間」扣掉，算出最保險的出門時刻，避免走到巷口車已開走。</div>
+      <div class="tip-text">系統會自動把「步行時間＋緩衝時間」扣掉算出最保險出門時刻。遇到春節或連假清運異動時，首頁會自動提前一週提醒。</div>
     </div>
 
-    <div class="list-card">
-      <strong>目前資料狀態</strong>
+    <div class="list-card" style="background:rgba(26,158,97,0.12);border:1px solid rgba(26,158,97,0.28)">
+      <strong style="font-size:14px;color:#1A9E61">📱 加到 iPhone 主畫面</strong>
       <div class="tip-text">
-        • 目前縣市：${cityMeta.displayName}（已載入 ${state.stops.length.toLocaleString()} 個清運點）<br/>
-        • 即時 GPS：${cityMeta.supportsLiveGPS ? "支援（每 30 秒於前景自動更新）" : "表定時刻預估（此縣市未公開即時車機）"}<br/>
-        • 省電設計：僅點擊定位鈕時執行單次定位，絕不背景持續耗電。
-      </div>
-    </div>
-
-    <div class="list-card">
-      <strong>官方環保局與停班課公告</strong>
-      <div class="list-card-row" style="margin-top:4px">
-        <a href="${cityMeta.epaUrl}" target="_blank" rel="noopener" style="color:var(--accent);font-weight:600;text-decoration:none">
-          前往${cityMeta.displayName}環保局 ↗
-        </a>
-        <a href="https://www.dgpa.gov.tw/" target="_blank" rel="noopener" style="color:var(--accent);font-weight:600;text-decoration:none">
-          人事總處停班停課 ↗
-        </a>
+        用 iPhone <strong>Safari</strong> 點底部「分享」→「加入主畫面」，即可全螢幕使用。
       </div>
     </div>
   `;

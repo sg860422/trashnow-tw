@@ -143,21 +143,49 @@ export function resolveSpecialBanner(cityCode, date, holidays, liveAlerts) {
     };
   }
 
-  const tomorrowIso = taipeiParts(addTaipeiDays(date, 1)).iso;
-  const tomorrowHoliday = (holidays || []).find(
-    (h) => h.date === tomorrowIso && h.collectionStatus !== "notice"
-  );
-  if (tomorrowHoliday) {
-    return {
-      title: `明日「${tomorrowHoliday.name}」清運異動預告`,
-      shortTag: "明日異動",
-      message: tomorrowHoliday.advice,
-      severity: "warning",
-      sourceUrl: cityMeta.epaUrl,
-    };
+  // Proactive 7-day advance notice for Lunar New Year / major schedule adjustments
+  for (let daysAhead = 1; daysAhead <= 7; daysAhead++) {
+    const futureIso = taipeiParts(addTaipeiDays(date, daysAhead)).iso;
+    const prefix = daysAhead === 1 ? "明日" : `${daysAhead} 天後`;
+
+    const futureAlert = (liveAlerts || []).find(
+      (a) => (a.city === "all" || a.city === cityCode) && a.effectiveDate === futureIso
+    );
+    if (futureAlert) {
+      return {
+        title: `${prefix}臨時清運公告：${futureAlert.title}`,
+        shortTag: `${prefix}異動`,
+        message: futureAlert.message,
+        severity: "warning",
+        sourceUrl: futureAlert.sourceUrl || cityMeta.epaUrl,
+      };
+    }
+
+    const futureHoliday = (holidays || []).find(
+      (h) => h.date === futureIso && h.collectionStatus !== "notice"
+    );
+    if (futureHoliday) {
+      return {
+        title: `${prefix}「${futureHoliday.name}」清運異動預告`,
+        shortTag: `${prefix}異動`,
+        message: futureHoliday.advice,
+        severity: "warning",
+        sourceUrl: cityMeta.epaUrl,
+      };
+    }
   }
 
   return null;
+}
+
+export function stayDurationMinutes(stop) {
+  if (!stop?.a || !stop?.lv) return null;
+  const [h1, m1] = stop.a.split(":").map(Number);
+  const [h2, m2] = stop.lv.split(":").map(Number);
+  if (!Number.isFinite(h1) || !Number.isFinite(h2)) return null;
+  let diff = h2 * 60 + m2 - (h1 * 60 + m1);
+  if (diff < 0) diff += 1440;
+  return diff > 0 && diff <= 360 ? diff : null;
 }
 
 export function computeDaySummary(stop, date, specialBanner = null) {
@@ -455,30 +483,69 @@ export function nearestCityCode(lat, lng) {
   return best;
 }
 
-/** Fast selector returning up to 5 nearest stops whose scheduled arrival today hasn't passed yet. */
+/** Fast selector returning up to 5 nearest upcoming stops + ⚡ fastest catchable stop within 5-min walk. */
 export function findNearestUpcomingStops(allStops, lat, lng, limit = 5, now = new Date(), holidays = [], liveAlerts = []) {
-  if (!allStops?.length) return { stops: [], hasUpcomingToday: false };
+  if (!allStops?.length) return { stops: [], fastestCatchable: null, hasUpcomingToday: false };
 
   const tp = taipeiParts(now);
-  const cutoffMins = tp.hour * 60 + tp.minute - 2;
+  const nowMins = tp.hour * 60 + tp.minute;
+  const cutoffMins = nowMins - 2;
   const city = allStops[0].c;
   const banner = resolveSpecialBanner(city, now, holidays, liveAlerts);
   const suspended = banner?.severity === "suspended";
   const cosLat = Math.cos((lat * Math.PI) / 180);
+  const rescueDegDelta = 460 / 111000;
 
   const upcoming = [];
+  let bestRescue = null;
+
   if (!suspended) {
     for (const s of allStops) {
       const [h, m] = (s.a || "").split(":").map(Number);
       if (!Number.isFinite(h) || !Number.isFinite(m)) continue;
-      const mins = h * 60 + m;
-      if (mins < cutoffMins) continue;
+      const arrMins = h * 60 + m;
+      const stay = stayDurationMinutes(s);
+      const leaveMins = stay ? arrMins + stay : -1;
+
       const gd = s.gd ?? 59;
       const rd = s.rd ?? 59;
       if (!(gd & tp.mask) && !(rd & tp.mask)) continue;
+
+      const isParked = leaveMins > nowMins && arrMins <= nowMins;
+      const isUp = arrMins >= cutoffMins;
+      if (!isUp && !isParked) continue;
+
       const dLat = s.la - lat;
       const dLon = (s.lo - lng) * cosLat;
-      upcoming.push({ stop: s, approxSq: dLat * dLat + dLon * dLon, mins });
+      upcoming.push({ stop: s, approxSq: dLat * dLat + dLon * dLon, mins: arrMins, isParked });
+
+      if (Math.abs(dLat) <= rescueDegDelta && Math.abs(dLon) <= rescueDegDelta) {
+        const meters = distanceMeters(lat, lng, s.la, s.lo);
+        const walkMins = estimateWalkingMinutes(meters);
+        if (walkMins <= 5) {
+          const reachMin = nowMins + walkMins + 1;
+          const catchUp = arrMins >= reachMin;
+          const catchParked = isParked && leaveMins >= reachMin;
+          if (catchParked || catchUp) {
+            const waitMins = catchParked ? 0 : Math.max(0, arrMins - nowMins);
+            const candidate = {
+              stop: s,
+              meters,
+              walkingMinutes: walkMins,
+              minutesUntilArrival: waitMins,
+              isCurrentlyParked: catchParked,
+              remainingStayMinutes: catchParked ? leaveMins - nowMins : stay,
+            };
+            if (
+              !bestRescue ||
+              candidate.minutesUntilArrival < bestRescue.minutesUntilArrival ||
+              (candidate.minutesUntilArrival === bestRescue.minutesUntilArrival && candidate.meters < bestRescue.meters)
+            ) {
+              bestRescue = candidate;
+            }
+          }
+        }
+      }
     }
   }
 
@@ -487,7 +554,7 @@ export function findNearestUpcomingStops(allStops, lat, lng, limit = 5, now = ne
     : allStops.map((s) => {
         const dLat = s.la - lat;
         const dLon = (s.lo - lng) * cosLat;
-        return { stop: s, approxSq: dLat * dLat + dLon * dLon, mins: 0 };
+        return { stop: s, approxSq: dLat * dLat + dLon * dLon, mins: 0, isParked: false };
       });
 
   source.sort((a, b) => a.approxSq - b.approxSq);
@@ -496,9 +563,10 @@ export function findNearestUpcomingStops(allStops, lat, lng, limit = 5, now = ne
     .map((x) => ({
       stop: x.stop,
       meters: distanceMeters(lat, lng, x.stop.la, x.stop.lo),
+      isCurrentlyParked: x.isParked,
     }))
     .sort((a, b) => a.meters - b.meters)
     .slice(0, limit);
 
-  return { stops: top, hasUpcomingToday: upcoming.length > 0 };
+  return { stops: top, fastestCatchable: bestRescue, hasUpcomingToday: upcoming.length > 0 };
 }

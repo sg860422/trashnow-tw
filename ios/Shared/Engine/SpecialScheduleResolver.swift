@@ -17,6 +17,7 @@ public struct SpecialDayBanner: Codable, Hashable, Sendable {
 }
 
 /// Resolves real-time NCDR typhoon work-stoppage alerts + Taiwan national/Lunar New Year holidays.
+/// Proactively warns up to 7 days in advance for major holiday collection changes (e.g. Lunar New Year).
 public struct SpecialScheduleResolver: Sendable {
     public let holidays: [HolidayRecord]
     public let liveAlerts: [SpecialAlert]
@@ -64,14 +65,28 @@ public struct SpecialScheduleResolver: Sendable {
             )
         }
 
-        // 3. Proactive 1-day advance heads-up if tomorrow is Lunar New Year suspended/adjusted
-        if let tomorrow = calendar.date(byAdding: .day, value: 1, to: date) {
-            let tomorrowISO = Self.isoDateString(from: tomorrow, calendar: calendar)
-            if let tomorrowHoliday = holidays.first(where: { $0.date == tomorrowISO && $0.collectionStatus != .notice }) {
+        // 3. Proactive 7-day advance heads-up for major schedule adjustments / suspensions (e.g. Lunar New Year)
+        for daysAhead in 1...7 {
+            guard let futureDate = calendar.date(byAdding: .day, value: daysAhead, to: date) else { continue }
+            let futureISO = Self.isoDateString(from: futureDate, calendar: calendar)
+
+            if let futureAlert = liveAlerts.first(where: { $0.applies(to: city) && $0.effectiveDate == futureISO }) {
+                let prefix = daysAhead == 1 ? "明日" : "\(daysAhead) 天後"
                 return SpecialDayBanner(
-                    title: "明日「\(tomorrowHoliday.name)」清運異動預告",
-                    shortTag: "明日異動",
-                    message: tomorrowHoliday.advice,
+                    title: "\(prefix)臨時清運公告：\(futureAlert.title)",
+                    shortTag: "\(prefix)異動",
+                    message: futureAlert.message,
+                    severity: .warning,
+                    sourceUrl: URL(string: futureAlert.sourceUrl) ?? city.officialEPAURL
+                )
+            }
+
+            if let futureHoliday = holidays.first(where: { $0.date == futureISO && $0.collectionStatus != .notice }) {
+                let prefix = daysAhead == 1 ? "明日" : "\(daysAhead) 天後"
+                return SpecialDayBanner(
+                    title: "\(prefix)「\(futureHoliday.name)」清運異動預告",
+                    shortTag: "\(prefix)異動",
+                    message: futureHoliday.advice,
                     severity: .warning,
                     sourceUrl: city.officialEPAURL
                 )

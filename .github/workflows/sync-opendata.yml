@@ -8,8 +8,8 @@ on:
       - "backend/etl/**"
       - ".github/workflows/sync-opendata.yml"
   schedule:
-    # Every Sunday at 03:00 Asia/Taipei (Saturday 19:00 UTC)
-    - cron: "0 19 * * 6"
+    # Biweekly (1st & 15th of every month at 03:00 Asia/Taipei / 19:00 UTC previous day)
+    - cron: "0 19 1,15 * *"
   workflow_dispatch:
 
 permissions:

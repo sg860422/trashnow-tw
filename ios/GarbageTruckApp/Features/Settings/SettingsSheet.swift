@@ -10,6 +10,26 @@ struct SettingsSheet: View {
     var body: some View {
         NavigationStack {
             Form {
+                // Moved here from Home Bottom Sheet so Home stays ultra-minimal!
+                if let stop = viewModel.selectedStop {
+                    Section {
+                        NavigationLink {
+                            WeeklyScheduleDetailView(stop: stop, now: viewModel.now)
+                        } label: {
+                            HStack {
+                                Label("一週清運與回收表", systemImage: "calendar")
+                                Spacer()
+                                Text(stop.name)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                        }
+                    } header: {
+                        Text("班表查詢")
+                    }
+                }
+
                 Section("服務縣市（MVP 六都）") {
                     Picker("目前縣市", selection: Binding(
                         get: { viewModel.selectedCity },
@@ -50,33 +70,16 @@ struct SettingsSheet: View {
                 } header: {
                     Text("提醒與出門時間")
                 } footer: {
-                    Text("所有提醒皆使用 iOS 本機系統排程，斷網或低耗電模式仍可準時通知且零背景耗電。")
+                    Text("提醒皆使用 iOS 本機系統排程，斷網或低耗電模式仍可準時通知。遇到春節或連假清運異動時，首頁會自動提前一週顯示提醒。")
                 }
 
-                Section("系統權限健康檢查") {
+                Section("通知狀態") {
                     HStack {
                         Label("通知權限", systemImage: "bell.badge")
                         Spacer()
                         Text(notificationStatusLabel)
                             .font(.subheadline)
                             .foregroundStyle(viewModel.notificationManager.authorizationStatus == .authorized ? .green : .orange)
-                    }
-
-                    HStack {
-                        Label("定位模式", systemImage: "battery.100percent")
-                        Spacer()
-                        Text("僅開啟時單次定位（省電）")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-
-                Section("官方資料來源與公告") {
-                    Link(destination: viewModel.selectedCity.officialEPAURL) {
-                        Label("前往\(viewModel.selectedCity.displayName)環保局官網", systemImage: "safari")
-                    }
-                    Link(destination: URL(string: "https://www.dgpa.gov.tw/")!) {
-                        Label("行政院人事總處停班停課查詢", systemImage: "cloud.bolt.rain")
                     }
                 }
             }
@@ -100,5 +103,69 @@ struct SettingsSheet: View {
         case .notDetermined: return "尚未授權"
         default: return "未知"
         }
+    }
+}
+
+private struct WeeklyScheduleDetailView: View {
+    let stop: TrashStop
+    let now: Date
+
+    var body: some View {
+        let rows = ScheduleCalculator.weeklySchedule(for: stop, referenceDate: now)
+        List {
+            Section {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(stop.name)
+                        .font(.headline)
+                    HStack(spacing: 6) {
+                        Text(stop.locationSubtitle)
+                        if let stay = stop.stayDurationMinutes {
+                            Text("· 停留約 \(stay) 分鐘")
+                        }
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                }
+                .padding(.vertical, 2)
+            }
+
+            Section("週一至週日清運與回收") {
+                ForEach(rows) { row in
+                    HStack(spacing: 12) {
+                        Text(row.weekdayLabel)
+                            .font(.subheadline.weight(row.isToday ? .bold : .medium))
+                            .foregroundStyle(row.isToday ? Color.accentColor : .primary)
+                            .frame(width: 36, alignment: .leading)
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(row.summary.recycleTitle)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(row.summary.isCollectionDay ? row.summary.tone.primaryColor : .secondary)
+                            if row.summary.isCollectionDay {
+                                Text(row.summary.recycleSubtitle)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                        }
+
+                        Spacer()
+
+                        if row.summary.isCollectionDay {
+                            Text(stop.arrivalTime)
+                                .font(.subheadline.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        } else {
+                            Text("停收")
+                                .font(.caption)
+                                .foregroundStyle(.tertiary)
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+            }
+        }
+        .navigationTitle("一週清運與回收表")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }

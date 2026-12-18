@@ -23,66 +23,140 @@ public struct NearbyUpcomingStop: Identifiable, Hashable, Sendable {
     public let stop: TrashStop
     public let distanceMeters: Double
     public let isUpcomingToday: Bool
+    /// True if the truck is currently parked at this stop (within arrival...leave window).
+    public let isCurrentlyParked: Bool
 
-    public init(stop: TrashStop, distanceMeters: Double, isUpcomingToday: Bool) {
+    public init(stop: TrashStop, distanceMeters: Double, isUpcomingToday: Bool, isCurrentlyParked: Bool = false) {
         self.stop = stop
         self.distanceMeters = distanceMeters
         self.isUpcomingToday = isUpcomingToday
+        self.isCurrentlyParked = isCurrentlyParked
+    }
+}
+
+/// The single fastest catchable rescue stop within 5 minutes walking distance (<= 375m).
+/// Ensures the user can actually walk there in time (`arrival` or `leave` >= now + walk + 1 min buffer).
+public struct FastestCatchableStop: Identifiable, Hashable, Sendable {
+    public var id: String { stop.id }
+    public let stop: TrashStop
+    public let distanceMeters: Double
+    public let walkingMinutes: Int
+    /// Minutes until truck arrives (0 if already parked and still catchable before it departs).
+    public let minutesUntilArrival: Int
+    /// True when truck is already parked at this stop and the user can still reach it before departure.
+    public let isCurrentlyParked: Bool
+    /// Remaining minutes before departure when `isCurrentlyParked == true`.
+    public let remainingStayMinutes: Int?
+
+    public init(
+        stop: TrashStop,
+        distanceMeters: Double,
+        walkingMinutes: Int,
+        minutesUntilArrival: Int,
+        isCurrentlyParked: Bool,
+        remainingStayMinutes: Int?
+    ) {
+        self.stop = stop
+        self.distanceMeters = distanceMeters
+        self.walkingMinutes = walkingMinutes
+        self.minutesUntilArrival = minutesUntilArrival
+        self.isCurrentlyParked = isCurrentlyParked
+        self.remainingStayMinutes = remainingStayMinutes
     }
 }
 
 public struct NearbyUpcomingResult: Sendable {
     public let stops: [NearbyUpcomingStop]
+    /// Best rescue stop within a 5-minute walk that arrives soonest (or is currently parked & still catchable).
+    public let fastestCatchable: FastestCatchableStop?
     /// True when today still has upcoming collection stops; false late at night or on rest/suspended days.
     public let hasUpcomingToday: Bool
 
-    public init(stops: [NearbyUpcomingStop], hasUpcomingToday: Bool) {
+    public init(stops: [NearbyUpcomingStop], fastestCatchable: FastestCatchableStop? = nil, hasUpcomingToday: Bool) {
         self.stops = stops
+        self.fastestCatchable = fastestCatchable
         self.hasUpcomingToday = hasUpcomingToday
     }
 }
 
 public enum ScheduleCalculator {
 
-    /// Blazing-fast (< 2ms across 26,500+ stops) selector returning the `limit` (default 5) nearest stops
-    /// whose scheduled arrival time TODAY has NOT passed yet.
-    /// If today is a rest/suspended day or all trucks have finished for the night, falls back cleanly
+    /// Blazing-fast (< 2ms across 26,500+ stops) selector returning:
+    /// 1) Up to `limit` (default 5) nearest stops whose collection window today has NOT ended yet.
+    /// 2) The single `fastestCatchable` rescue stop within a 5-minute walk (~375m) that the user can still reach in time.
+    /// If today is a rest/suspended day or all trucks finished for the night, falls back cleanly
     /// to the `limit` nearest stops for the next upcoming collection day so the map is never empty.
     public static func nearestUpcomingStops(
         from allStops: [TrashStop],
         nearLatitude lat: Double,
         nearLongitude lng: Double,
         limit: Int = 5,
+        maxRescueWalkMinutes: Int = 5,
         now: Date = Date(),
         resolver: SpecialScheduleResolver = SpecialScheduleResolver(),
         calendar: Calendar = .taipei
     ) -> NearbyUpcomingResult {
         guard !allStops.isEmpty, limit > 0 else {
-            return NearbyUpcomingResult(stops: [], hasUpcomingToday: false)
+            return NearbyUpcomingResult(stops: [], fastestCatchable: nil, hasUpcomingToday: false)
         }
 
         let todayMask = WeekdayMask.from(date: now, calendar: calendar)
         let comps = calendar.dateComponents([.hour, .minute], from: now)
         let nowMinutes = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
-        // Include stops arriving from now onwards (with a tiny 2-minute grace window in case truck is right there)
         let cutoffMinutes = nowMinutes - 2
 
         let city = allStops[0].city
         let todayBanner = resolver.banner(for: city, on: now, calendar: calendar)
         let isSuspendedToday = (todayBanner?.severity == .suspended)
 
-        // Cosine correction for longitude at Taiwan latitude (~24 deg) for fast Euclidean pre-ranking
         let cosLat = cos(lat * .pi / 180.0)
+        // Fast bounding-box prefilter for 5-minute walking radius (~375m -> ~450m safety box in degrees)
+        let maxRescueMeters = Double(maxRescueWalkMinutes) * 75.0
+        let rescueDegDelta = (maxRescueMeters + 80.0) / 111_000.0
 
-        var upcomingTodayCandidates: [(stop: TrashStop, approxSq: Double)] = []
+        var upcomingTodayCandidates: [(stop: TrashStop, approxSq: Double, isParked: Bool)] = []
+        var bestRescue: FastestCatchableStop?
+
         if !isSuspendedToday {
             upcomingTodayCandidates.reserveCapacity(min(allStops.count, 512))
             for stop in allStops {
-                guard stop.arrivalTotalMinutes >= cutoffMinutes else { continue }
+                guard stop.arrivalTotalMinutes >= 0 else { continue }
                 guard stop.garbageDays.contains(todayMask) || stop.recycleDays.contains(todayMask) else { continue }
+
+                let isParkedNow = stop.leaveTotalMinutes > nowMinutes && stop.arrivalTotalMinutes <= nowMinutes
+                let isUpcoming = stop.arrivalTotalMinutes >= cutoffMinutes
+                guard isUpcoming || isParkedNow else { continue }
+
                 let dLat = stop.latitude - lat
                 let dLon = (stop.longitude - lng) * cosLat
-                upcomingTodayCandidates.append((stop, dLat * dLat + dLon * dLon))
+                upcomingTodayCandidates.append((stop, dLat * dLat + dLon * dLon, isParkedNow))
+
+                // Evaluate rescue stop candidate if within ~5-minute walking bounding box
+                if abs(dLat) <= rescueDegDelta && abs(dLon) <= rescueDegDelta {
+                    let meters = distanceMeters(lat1: lat, lon1: lng, lat2: stop.latitude, lon2: stop.longitude)
+                    let walkMins = estimatedWalkingMinutes(distanceMeters: meters)
+                    guard walkMins <= maxRescueWalkMinutes else { continue }
+
+                    let earliestReachMin = nowMinutes + walkMins + 1 // +1 min safety buffer
+                    let canCatchUpcoming = stop.arrivalTotalMinutes >= earliestReachMin
+                    let canCatchParked = isParkedNow && stop.leaveTotalMinutes >= earliestReachMin
+
+                    if canCatchParked || canCatchUpcoming {
+                        let waitMins = canCatchParked ? 0 : max(0, stop.arrivalTotalMinutes - nowMinutes)
+                        let remStay = canCatchParked ? (stop.leaveTotalMinutes - nowMinutes) : stop.stayDurationMinutes
+                        let candidate = FastestCatchableStop(
+                            stop: stop,
+                            distanceMeters: meters,
+                            walkingMinutes: walkMins,
+                            minutesUntilArrival: waitMins,
+                            isCurrentlyParked: canCatchParked,
+                            remainingStayMinutes: remStay
+                        )
+                        if isBetterRescue(candidate, than: bestRescue) {
+                            bestRescue = candidate
+                        }
+                    }
+                }
             }
         }
 
@@ -91,7 +165,12 @@ public enum ScheduleCalculator {
             let exact = topSlice
                 .map { item -> NearbyUpcomingStop in
                     let meters = distanceMeters(lat1: lat, lon1: lng, lat2: item.stop.latitude, lon2: item.stop.longitude)
-                    return NearbyUpcomingStop(stop: item.stop, distanceMeters: meters, isUpcomingToday: true)
+                    return NearbyUpcomingStop(
+                        stop: item.stop,
+                        distanceMeters: meters,
+                        isUpcomingToday: true,
+                        isCurrentlyParked: item.isParked
+                    )
                 }
                 .sorted { a, b in
                     if abs(a.distanceMeters - b.distanceMeters) < 15 {
@@ -99,17 +178,20 @@ public enum ScheduleCalculator {
                     }
                     return a.distanceMeters < b.distanceMeters
                 }
-            return NearbyUpcomingResult(stops: Array(exact.prefix(limit)), hasUpcomingToday: true)
+            return NearbyUpcomingResult(
+                stops: Array(exact.prefix(limit)),
+                fastestCatchable: bestRescue,
+                hasUpcomingToday: true
+            )
         }
 
-        // Fallback (late night after last truck, or Wed/Sun rest day, or Typhoon/Lunar New Year suspended):
-        // Show the nearest `limit` stops overall so users can see next collection schedule immediately.
-        var fallbackCandidates: [(stop: TrashStop, approxSq: Double)] = []
+        // Fallback (late night after last truck, or Wed/Sun rest day, or Typhoon/Lunar New Year suspended)
+        var fallbackCandidates: [(stop: TrashStop, approxSq: Double, isParked: Bool)] = []
         fallbackCandidates.reserveCapacity(allStops.count)
         for stop in allStops {
             let dLat = stop.latitude - lat
             let dLon = (stop.longitude - lng) * cosLat
-            fallbackCandidates.append((stop, dLat * dLat + dLon * dLon))
+            fallbackCandidates.append((stop, dLat * dLat + dLon * dLon, false))
         }
 
         let topSlice = topKByApproxDistance(fallbackCandidates, k: max(limit * 3, 15))
@@ -120,18 +202,26 @@ public enum ScheduleCalculator {
             }
             .sorted { $0.distanceMeters < $1.distanceMeters }
 
-        return NearbyUpcomingResult(stops: Array(exact.prefix(limit)), hasUpcomingToday: false)
+        return NearbyUpcomingResult(stops: Array(exact.prefix(limit)), fastestCatchable: nil, hasUpcomingToday: false)
+    }
+
+    private static func isBetterRescue(_ a: FastestCatchableStop, than b: FastestCatchableStop?) -> Bool {
+        guard let b else { return true }
+        // Prioritize earliest arrival / currently parked; break ties by shorter walking distance
+        if a.minutesUntilArrival != b.minutesUntilArrival {
+            return a.minutesUntilArrival < b.minutesUntilArrival
+        }
+        return a.distanceMeters < b.distanceMeters
     }
 
     private static func topKByApproxDistance(
-        _ items: [(stop: TrashStop, approxSq: Double)],
+        _ items: [(stop: TrashStop, approxSq: Double, isParked: Bool)],
         k: Int
-    ) -> [(stop: TrashStop, approxSq: Double)] {
+    ) -> [(stop: TrashStop, approxSq: Double, isParked: Bool)] {
         if items.count <= k {
             return items.sorted { $0.approxSq < $1.approxSq }
         }
-        // Keep a tiny sorted buffer of size k -> O(N * k) with k=15, zero full-array O(N log N) sort overhead
-        var best: [(stop: TrashStop, approxSq: Double)] = []
+        var best: [(stop: TrashStop, approxSq: Double, isParked: Bool)] = []
         best.reserveCapacity(k + 1)
         var threshold = Double.greatestFiniteMagnitude
 
@@ -172,8 +262,9 @@ public enum ScheduleCalculator {
 
         let passedToday: Bool
         if let ta = todayArrival {
-            // Allow 10 minutes grace window after scheduled arrival before switching to next day
-            passedToday = now.timeIntervalSince(ta) > 10 * 60
+            // Respect actual stay duration when available (e.g. 20-min stop stays active until departure!)
+            let graceSeconds = TimeInterval(max(10, stop.stayDurationMinutes ?? 10) * 60)
+            passedToday = now.timeIntervalSince(ta) > graceSeconds
         } else {
             passedToday = false
         }
@@ -181,7 +272,8 @@ public enum ScheduleCalculator {
         let activeWindow: Bool
         if let ta = todayArrival {
             let delta = ta.timeIntervalSince(now)
-            activeWindow = delta <= 30 * 60 && delta >= -15 * 60
+            let stayTail = TimeInterval(max(15, stop.stayDurationMinutes ?? 15) * 60)
+            activeWindow = delta <= 30 * 60 && delta >= -stayTail
         } else {
             activeWindow = false
         }
@@ -200,7 +292,6 @@ public enum ScheduleCalculator {
             )
         }
 
-        // Otherwise search forward 1...7 days for the next valid collection day
         for offset in 1...7 {
             guard let candidateDay = calendar.date(byAdding: .day, value: offset, to: now) else { continue }
             let banner = resolver.banner(for: stop.city, on: candidateDay, calendar: calendar)
@@ -220,7 +311,6 @@ public enum ScheduleCalculator {
             }
         }
 
-        // Fallback if all 7 days are suspended
         let fallbackDate = calendar.date(byAdding: .day, value: 1, to: now) ?? now
         return NextArrivalInfo(
             arrivalDate: fallbackDate,
@@ -233,15 +323,14 @@ public enum ScheduleCalculator {
         )
     }
 
-    /// Generates the full Monday–Sunday weekly schedule for the expanded bottom sheet.
+    /// Generates the full Monday–Sunday weekly schedule for the Settings screen.
     public static func weeklySchedule(
         for stop: TrashStop,
         referenceDate: Date = Date(),
         calendar: Calendar = .taipei
     ) -> [WeeklyScheduleRow] {
         let todayMask = WeekdayMask.from(date: referenceDate, calendar: calendar)
-        // Find Monday of the current week
-        let weekday = calendar.component(.weekday, from: referenceDate) // 1=Sun, 2=Mon...
+        let weekday = calendar.component(.weekday, from: referenceDate)
         let daysFromMonday = (weekday == 1) ? 6 : (weekday - 2)
         guard let mondayDate = calendar.date(byAdding: .day, value: -daysFromMonday, to: referenceDate) else {
             return []
@@ -261,7 +350,6 @@ public enum ScheduleCalculator {
         }
     }
 
-    /// Pure-Swift Haversine distance (meters) — zero CoreLocation dependency.
     public static func distanceMeters(lat1: Double, lon1: Double, lat2: Double, lon2: Double) -> Double {
         let r = 6_371_000.0
         let dLat = (lat2 - lat1) * .pi / 180.0
@@ -272,7 +360,6 @@ public enum ScheduleCalculator {
         return r * c
     }
 
-    /// Fast heuristic walking minutes (75 m/min urban walking speed) used before or offline from MKDirections.
     public static func estimatedWalkingMinutes(distanceMeters: Double) -> Int {
         max(1, min(60, Int(ceil(distanceMeters / 75.0))))
     }
