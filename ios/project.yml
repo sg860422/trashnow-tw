@@ -21,9 +21,11 @@ targets:
     sources:
       - path: Shared
       - path: GarbageTruckApp
-    resources:
+        excludes:
+          - Resources/Seed
       - path: GarbageTruckApp/Resources/Seed
         type: folder
+        buildPhase: resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.trashnow.app

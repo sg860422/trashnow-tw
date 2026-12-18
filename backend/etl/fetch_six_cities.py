@@ -65,10 +65,23 @@ def fetch_taipei(url: str) -> list[dict[str, Any]]:
     while True:
         paged_url = f"{url}&limit={limit}&offset={offset}"
         payload = fetch_json(paged_url)
-        results = payload.get("result", {}).get("results", [])
+        if isinstance(payload, list):
+            results = payload
+        elif isinstance(payload, dict):
+            result_obj = payload.get("result")
+            if isinstance(result_obj, dict):
+                results = result_obj.get("results", [])
+            elif isinstance(result_obj, list):
+                results = result_obj
+            else:
+                results = payload.get("results", [])
+        else:
+            results = []
         if not results:
             break
         for idx, row in enumerate(results):
+            if not isinstance(row, dict):
+                continue
             lat = parse_float(row.get("緯度"))
             lng = parse_float(row.get("經度"))
             arrival = normalize_time(row.get("抵達時間"))
@@ -226,7 +239,7 @@ def load_city_stops(city: str, cfg: dict[str, Any], seed_dir: Path) -> list[dict
         if stops:
             print(f"[OK] {city}: fetched {len(stops)} stops from official Open Data", file=sys.stderr)
             return stops
-    except (urllib.error.URLError, TimeoutError, ValueError, KeyError) as exc:
+    except Exception as exc:
         print(f"[WARN] {city}: live fetch failed ({exc}), falling back to seed dataset", file=sys.stderr)
 
     seed_file = seed_dir / f"{city}.json"

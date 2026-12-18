@@ -41,10 +41,23 @@ def fetch_recycle_items(url: str, fallback_path: Path) -> list[dict[str, Any]]:
             )
             with urllib.request.urlopen(req, timeout=25) as resp:
                 payload = json.loads(resp.read().decode("utf-8", errors="replace"))
-            rows = payload.get("result", {}).get("results", [])
+            if isinstance(payload, list):
+                rows = payload
+            elif isinstance(payload, dict):
+                res = payload.get("result")
+                if isinstance(res, dict):
+                    rows = res.get("results", [])
+                elif isinstance(res, list):
+                    rows = res
+                else:
+                    rows = payload.get("results", [])
+            else:
+                rows = []
             if not rows:
                 break
             for idx, row in enumerate(rows):
+                if not isinstance(row, dict):
+                    continue
                 name = str(row.get("品項") or row.get("名稱") or row.get("子類別") or "").strip()
                 category = str(row.get("大類別") or row.get("分類") or "").strip()
                 tip = str(row.get("說明") or row.get("備註") or "").strip()
@@ -64,7 +77,7 @@ def fetch_recycle_items(url: str, fallback_path: Path) -> list[dict[str, Any]]:
             if len(rows) < limit:
                 break
             offset += limit
-    except (urllib.error.URLError, TimeoutError, ValueError) as exc:
+    except Exception as exc:
         print(f"[WARN] recycle items fetch failed ({exc}), using fallback dictionary", file=sys.stderr)
 
     if items:
