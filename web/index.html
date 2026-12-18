@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="倒垃圾" />
+  <meta name="theme-color" content="#1A9E61" media="(prefers-color-scheme: light)" />
+  <meta name="theme-color" content="#111214" media="(prefers-color-scheme: dark)" />
+  <title>倒垃圾 TrashNow — 台灣六都垃圾車與今日回收分類</title>
+
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="apple-touch-icon" href="./icon.svg" />
+
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <!-- Full-Screen Map -->
+  <div id="map" aria-label="台灣六都垃圾車地圖"></div>
+
+  <!-- Minimal Floating iOS Top Controls -->
+  <header class="top-overlay">
+    <div class="top-bar">
+      <div class="city-select-wrap glass-pill">
+        <select id="citySelect" aria-label="選擇縣市">
+          <option value="taipei">台北</option>
+          <option value="newtaipei">新北</option>
+          <option value="taoyuan">桃園</option>
+          <option value="taichung">台中</option>
+          <option value="tainan">台南</option>
+          <option value="kaohsiung">高雄</option>
+        </select>
+        <span class="chevron" aria-hidden="true">▾</span>
+      </div>
+
+      <button id="openSearchBtn" class="search-pill glass-pill" type="button">
+        <span class="icon">🔍</span>
+        <span class="placeholder">搜尋清運點、路名或行政區</span>
+      </button>
+
+      <button id="locateBtn" class="icon-btn glass-circle" type="button" aria-label="尋找離我最近的清運點" title="定位最近清運點">
+        ◎
+      </button>
+
+      <button id="openSettingsBtn" class="icon-btn glass-circle" type="button" aria-label="設定" title="設定">
+        ⚙
+      </button>
+    </div>
+
+    <!-- Conditional Special Holiday / Typhoon Alert Banner -->
+    <div id="specialBanner" class="special-banner hidden" role="alert"></div>
+  </header>
+
+  <!-- Apple Maps-style 3-State Bottom Sheet -->
+  <section id="bottomSheet" class="bottom-sheet state-half" aria-label="清運點資訊卡片">
+    <button id="sheetHandleBtn" class="sheet-handle-area" type="button" aria-label="切換卡片高度">
+      <span class="sheet-handle"></span>
+    </button>
+
+    <div id="sheetContent" class="sheet-scroll">
+      <div class="loading-state">正在載入清運點資料…</div>
+    </div>
+  </section>
+
+  <!-- Modal: Today's Recycling Detail + Offline "這個可以丟嗎？" Lookup -->
+  <div id="recycleModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="recycleModalTitle">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <h2 id="recycleModalTitle">回收分類與物品速查</h2>
+        <button class="modal-close" data-close="recycleModal" type="button">完成</button>
+      </div>
+      <div class="modal-search-bar">
+        <input id="recycleSearchInput" type="search" placeholder="輸入物品（例：便當盒、安全帽、發票、電池）" autocomplete="off" />
+      </div>
+      <div id="recycleFilterChips" class="chip-row"></div>
+      <div id="recycleModalBody" class="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Modal: Stop & Favorite Search -->
+  <div id="searchModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="searchModalTitle">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <h2 id="searchModalTitle">選擇清運點</h2>
+        <button class="modal-close" data-close="searchModal" type="button">關閉</button>
+      </div>
+      <div class="modal-search-bar">
+        <input id="stopSearchInput" type="search" placeholder="輸入路名、行政區或里別…" autocomplete="off" />
+      </div>
+      <div id="stopSearchBody" class="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Modal: Settings & iPhone Install Tip -->
+  <div id="settingsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settingsModalTitle">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <h2 id="settingsModalTitle">設定與使用說明</h2>
+        <button class="modal-close" data-close="settingsModal" type="button">完成</button>
+      </div>
+      <div id="settingsBody" class="modal-body"></div>
+    </div>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

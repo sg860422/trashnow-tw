@@ -1,6 +1,12 @@
-name: Sync Taiwan Six-City Garbage Open Data
+name: Sync Taiwan Six-City Garbage Open Data & Deploy iPhone PWA
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - "web/**"
+      - "backend/etl/**"
+      - ".github/workflows/sync-opendata.yml"
   schedule:
     # Every Sunday at 03:00 Asia/Taipei (Saturday 19:00 UTC)
     - cron: "0 19 * * 6"
@@ -32,6 +38,9 @@ jobs:
 
       - name: Build compressed 6-city Open Data packs
         run: python3 backend/etl/build_packs.py
+
+      - name: Bundle iPhone PWA frontend into dist
+        run: cp -R web/* backend/dist/
 
       - name: Upload GitHub Pages artifact
         uses: actions/upload-pages-artifact@v3

@@ -1,0 +1,762 @@
+import {
+  CITIES,
+  TONE_STYLE,
+  WORKER_BASE_URL,
+  computeNextArrival,
+  computeWeeklySchedule,
+  distanceMeters,
+  estimateWalkingMinutes,
+  formatCountdown,
+  formatHHmm,
+  nearestCityCode,
+  resolveSpecialBanner,
+} from "./engine.js";
+
+const STORAGE = {
+  city: "trashnow.city",
+  favs: "trashnow.favs",
+  buffer: "trashnow.buffer",
+  selectedStop: "trashnow.selectedStop",
+};
+
+const BUCKET_META = {
+  flat: { title: "平面類回收", color: "#1A9E61", hint: "臺北市：每週一、五收運" },
+  threeD: { title: "立體類回收", color: "#1F7AE0", hint: "臺北市：每週二、四、六收運" },
+  other: { title: "其他類回收", color: "#8E44AD", hint: "臺北市：每週一、二、四、五、六皆收" },
+  general: { title: "一般垃圾", color: "#D98A0B", hint: "裝入專用袋丟入一般垃圾車" },
+  foodWaste: { title: "廚餘", color: "#8B5E3C", hint: "瀝乾水分倒入廚餘桶" },
+};
+
+const state = {
+  city: localStorage.getItem(STORAGE.city) || "taipei",
+  stops: [],
+  selectedStop: null,
+  favorites: new Set(JSON.parse(localStorage.getItem(STORAGE.favs) || "[]")),
+  bufferMinutes: Number(localStorage.getItem(STORAGE.buffer) ?? 3),
+  userCoord: null,
+  holidays: [],
+  liveAlerts: [],
+  recycleItems: [],
+  liveSnapshot: null,
+  recycleFilter: null,
+  sheetState: "half",
+  reminderTimerId: null,
+  reminderStopId: null,
+};
+
+// Map setup
+const isDark = window.matchMedia?.("(prefers-color-scheme: dark)").matches;
+const tileUrl = isDark
+  ? "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png"
+  : "https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png";
+
+const map = L.map("map", { zoomControl: false, attributionControl: true }).setView([25.0414, 121.5519], 15);
+L.tileLayer(tileUrl, { maxZoom: 19, attribution: "&copy; OpenStreetMap &copy; CARTO" }).addTo(map);
+
+const stopLayer = L.layerGroup().addTo(map);
+const truckLayer = L.layerGroup().addTo(map);
+let userMarker = null;
+
+// DOM refs
+const citySelect = document.getElementById("citySelect");
+const specialBannerEl = document.getElementById("specialBanner");
+const bottomSheet = document.getElementById("bottomSheet");
+const sheetContent = document.getElementById("sheetContent");
+
+function saveState() {
+  localStorage.setItem(STORAGE.city, state.city);
+  localStorage.setItem(STORAGE.favs, JSON.stringify([...state.favorites]));
+  localStorage.setItem(STORAGE.buffer, String(state.bufferMinutes));
+  if (state.selectedStop) {
+    localStorage.setItem(STORAGE.selectedStop, state.selectedStop.id);
+  }
+}
+
+function escapeHtml(str) {
+  return String(str ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
+async function fetchJsonSafe(url, fallback = null) {
+  try {
+    const resp = await fetch(url);
+    if (!resp.ok) return fallback;
+    return await resp.json();
+  } catch {
+    return fallback;
+  }
+}
+
+async function loadCity(cityCode, centerToStop = true) {
+  state.city = cityCode;
+  citySelect.value = cityCode;
+  saveState();
+
+  sheetContent.innerHTML = `<div class="loading-state">正在載入${CITIES[cityCode].displayName}清運點…</div>`;
+  const stops = (await fetchJsonSafe(`./stops/${cityCode}.json`, [])) || [];
+  state.stops = stops;
+
+  const savedId = localStorage.getItem(STORAGE.selectedStop);
+  let chosen =
+    stops.find((s) => s.id === savedId) ||
+    stops.find((s) => state.favorites.has(s.id)) ||
+    (state.userCoord ? findNearestStop(state.userCoord.lat, state.userCoord.lng, stops) : stops[0]);
+
+  state.selectedStop = chosen || null;
+
+  if (chosen && centerToStop) {
+    map.setView([chosen.la, chosen.lo], 16, { animate: true });
+  } else if (centerToStop) {
+    map.setView([CITIES[cityCode].lat, CITIES[cityCode].lng], 14);
+  }
+
+  renderVisibleStops();
+  renderSpecialBanner();
+  renderSheet();
+  await refreshLiveTrucks(true);
+}
+
+function findNearestStop(lat, lng, list = state.stops) {
+  let best = null;
+  let bestD = Infinity;
+  for (const s of list) {
+    const d = distanceMeters(lat, lng, s.la, s.lo);
+    if (d < bestD) {
+      bestD = d;
+      best = s;
+    }
+  }
+  return best;
+}
+
+/** Viewport-culled marker rendering: keeps 26,500+ New Taipei stops smooth at 60fps on iPhone. */
+function renderVisibleStops() {
+  stopLayer.clearLayers();
+  if (!state.stops.length) return;
+
+  const bounds = map.getBounds().pad(0.15);
+  const center = map.getCenter();
+
+  const inView = [];
+  for (const s of state.stops) {
+    if (
+      s.id === state.selectedStop?.id ||
+      state.favorites.has(s.id) ||
+      bounds.contains([s.la, s.lo])
+    ) {
+      const dist = distanceMeters(center.lat, center.lng, s.la, s.lo);
+      inView.push({ stop: s, dist });
+    }
+  }
+
+  inView.sort((a, b) => a.dist - b.dist);
+  const limited = inView.slice(0, 90);
+  if (state.selectedStop && !limited.some((x) => x.stop.id === state.selectedStop.id)) {
+    limited.unshift({ stop: state.selectedStop, dist: 0 });
+  }
+
+  for (const { stop } of limited) {
+    const isSel = state.selectedStop?.id === stop.id;
+    const isFav = state.favorites.has(stop.id);
+    const cls = `stop-pin${isSel ? " selected" : ""}${!isSel && isFav ? " fav" : ""}`;
+    const symbol = isFav ? "★" : "🗑";
+    const icon = L.divIcon({
+      className: "",
+      html: `<div class="${cls}">${symbol}</div>`,
+      iconSize: isSel ? [34, 34] : [24, 24],
+      iconAnchor: isSel ? [17, 17] : [12, 12],
+    });
+    const marker = L.marker([stop.la, stop.lo], { icon, zIndexOffset: isSel ? 900 : isFav ? 500 : 100 });
+    marker.on("click", () => selectStop(stop, true));
+    marker.addTo(stopLayer);
+  }
+}
+
+function renderLiveTrucks() {
+  truckLayer.clearLayers();
+  const trucks = state.liveSnapshot?.trucks || [];
+  for (const t of trucks) {
+    const icon = L.divIcon({
+      className: "",
+      html: `<div class="truck-pin">🚚</div>`,
+      iconSize: [34, 34],
+      iconAnchor: [17, 17],
+    });
+    L.marker([t.lat, t.lng], { icon, zIndexOffset: 1000 })
+      .bindPopup(`<b>垃圾車 ${escapeHtml(t.car)}</b><br/>${escapeHtml(t.location || t.lineId)}`)
+      .addTo(truckLayer);
+  }
+}
+
+function evaluateTrust(stop) {
+  const snap = state.liveSnapshot;
+  if (!snap || !snap.liveSupported) {
+    return { isLive: false, text: "表定預估" };
+  }
+  const matched =
+    snap.trucks.find((t) => t.lineId && t.lineId === stop.l) ||
+    snap.trucks.find((t) => distanceMeters(stop.la, stop.lo, t.lat, t.lng) <= 1500);
+  if (!matched) {
+    return { isLive: false, text: "表定預估" };
+  }
+  const age = Math.max(1, Math.floor(Date.now() / 1000 - snap.fetchedAt));
+  if (age > 300) return { isLive: false, text: "表定預估" };
+  return { isLive: true, text: `即時 GPS・${age < 60 ? `${age}秒前` : `${Math.floor(age / 60)}分前`}` };
+}
+
+function walkingMinutesFor(stop) {
+  if (!state.userCoord) return 3;
+  const m = distanceMeters(state.userCoord.lat, state.userCoord.lng, stop.la, stop.lo);
+  return estimateWalkingMinutes(m);
+}
+
+function selectStop(stop, centerMap = true) {
+  state.selectedStop = stop;
+  saveState();
+  if (centerMap) {
+    map.setView([stop.la, stop.lo], Math.max(map.getZoom(), 16), { animate: true });
+  }
+  renderVisibleStops();
+  renderSheet();
+}
+
+function renderSpecialBanner() {
+  const banner = resolveSpecialBanner(state.city, new Date(), state.holidays, state.liveAlerts);
+  if (!banner) {
+    specialBannerEl.classList.add("hidden");
+    return;
+  }
+  specialBannerEl.className = `special-banner ${banner.severity === "suspended" ? "suspended" : ""}`;
+  specialBannerEl.innerHTML = `
+    <div>${banner.severity === "suspended" ? "⚠️" : "📅"}</div>
+    <div>
+      <div class="banner-title">${escapeHtml(banner.title)}</div>
+      <div class="banner-msg">${escapeHtml(banner.message)}</div>
+    </div>
+    <a href="${escapeHtml(banner.sourceUrl)}" target="_blank" rel="noopener">公告</a>
+  `;
+}
+
+function renderSheet() {
+  const stop = state.selectedStop;
+  if (!stop) {
+    sheetContent.innerHTML = `<div class="loading-state">點擊地圖標記或搜尋地址以查看清運時間。</div>`;
+    return;
+  }
+
+  const now = new Date();
+  const walkMins = walkingMinutesFor(stop);
+  const info = computeNextArrival(stop, now, walkMins, state.bufferMinutes, state.holidays, state.liveAlerts);
+  const trust = evaluateTrust(stop);
+  const displaySummary = info.isToday ? info.collectionSummary : info.tomorrowPreview || info.collectionSummary;
+  const tone = TONE_STYLE[displaySummary.tone] || TONE_STYLE.recycleAll;
+  const isFav = state.favorites.has(stop.id);
+  const isReminding = state.reminderStopId === stop.id;
+  const cityMeta = CITIES[stop.c] || CITIES.taipei;
+  const locText = [cityMeta.displayName, stop.d, stop.v].filter(Boolean).join(" ");
+
+  const weekRows = computeWeeklySchedule(stop, now);
+  const nearby = state.stops
+    .filter((s) => s.id !== stop.id)
+    .map((s) => ({ stop: s, meters: distanceMeters(stop.la, stop.lo, s.la, s.lo) }))
+    .sort((a, b) => a.meters - b.meters)
+    .slice(0, 5);
+
+  sheetContent.innerHTML = `
+    <div class="stop-header">
+      <div>
+        <h1 class="stop-title">${escapeHtml(stop.n)}</h1>
+        <div class="stop-meta">
+          <span>${escapeHtml(locText)}</span>
+          <span>·</span>
+          <span class="trust-pill ${trust.isLive ? "live" : ""}">
+            <span class="trust-dot"></span>${escapeHtml(trust.text)}
+          </span>
+        </div>
+      </div>
+      <button id="favToggleBtn" class="fav-btn ${isFav ? "active" : ""}" type="button" aria-label="收藏此清運點">
+        ${isFav ? "★" : "☆"}
+      </button>
+    </div>
+
+    <div class="hero-row">
+      <div>
+        <div class="hero-label">${info.isToday ? "下一班垃圾車" : info.isPassedToday ? "今日已過站・下次收運" : "今日停收・下次收運"}</div>
+        <div class="hero-time-line">
+          <span class="hero-countdown">${escapeHtml(formatCountdown(now, info.arrivalDate))}</span>
+          <span class="hero-scheduled">表定 ${escapeHtml(stop.a)}</span>
+        </div>
+      </div>
+      <div class="depart-col">
+        <span class="walk-label">🚶 步行約 ${walkMins} 分</span>
+        ${info.isToday ? `<span class="depart-badge">建議 ${formatHHmm(info.suggestedDeparture)} 出門</span>` : ""}
+      </div>
+    </div>
+
+    <button id="openRecycleCardBtn" class="recycle-card" type="button"
+      style="--card-tone:${tone.color};--card-bg:${tone.bg};--card-border:${tone.border};">
+      <div class="recycle-card-top">
+        <div class="recycle-icon-box">${tone.icon}</div>
+        <div>
+          <div class="recycle-kicker">${info.isToday ? "今日回收分類" : "下次收運預告"}</div>
+          <div class="recycle-title">${escapeHtml(displaySummary.recycleTitle)}</div>
+        </div>
+        <span class="recycle-cta">物品速查 ▸</span>
+      </div>
+      <div class="recycle-sub">${escapeHtml(displaySummary.recycleSubtitle)}</div>
+      ${displaySummary.extraNote ? `<div class="recycle-extra">${escapeHtml(displaySummary.extraNote)}</div>` : ""}
+      <div class="status-chips">
+        <span class="status-chip ${displaySummary.hasGeneralTrash ? "on" : ""}" style="--chip-color:#D98A0B">
+          ${displaySummary.hasGeneralTrash ? "✓" : "－"} 一般垃圾
+        </span>
+        <span class="status-chip ${displaySummary.hasFoodWaste ? "on" : ""}" style="--chip-color:#8B5E3C">
+          ${displaySummary.hasFoodWaste ? "✓" : "－"} 廚餘
+        </span>
+        <span class="status-chip ${displaySummary.hasRecycling ? "on" : ""}" style="--chip-color:${tone.color}">
+          ${displaySummary.hasRecycling ? "✓" : "－"} 資源回收
+        </span>
+      </div>
+    </button>
+
+    <div class="action-row">
+      <button id="reminderBtn" class="action-btn primary" type="button">
+        ${isReminding ? "🔔 倒數提醒中（點此取消）" : "🔔 提前 10 分鐘提醒"}
+      </button>
+      <button id="expandWeekBtn" class="action-btn secondary" type="button">
+        ${state.sheetState === "expanded" ? "▾ 收合班表" : "📅 一週班表與附近站"}
+      </button>
+    </div>
+
+    <hr class="section-divider" />
+
+    <h3 class="section-heading">一週清運與回收表</h3>
+    <div class="week-list">
+      ${weekRows
+        .map((row) => {
+          const rt = TONE_STYLE[row.summary.tone] || TONE_STYLE.restDay;
+          return `
+            <div class="week-row ${row.isToday ? "today" : ""}">
+              <span class="week-day">${row.label}</span>
+              <span class="week-title" style="color:${row.summary.isCollectionDay ? rt.color : "var(--text-secondary)"}">
+                ${escapeHtml(row.summary.recycleTitle)}
+              </span>
+              <span class="week-time">${row.summary.isCollectionDay ? escapeHtml(stop.a) : "停收"}</span>
+            </div>
+          `;
+        })
+        .join("")}
+    </div>
+
+    ${
+      nearby.length
+        ? `
+      <h3 class="section-heading" style="margin-top:16px">附近替代清運點</h3>
+      <div class="alt-list">
+        ${nearby
+          .map(
+            (n) => `
+          <button class="alt-btn" data-stop-id="${escapeHtml(n.stop.id)}" type="button">
+            <div>
+              <div class="alt-name">${escapeHtml(n.stop.n)}</div>
+              <div class="alt-sub">表定 ${escapeHtml(n.stop.a)} · 約 ${Math.round(n.meters)} 公尺</div>
+            </div>
+            <span style="color:var(--text-tertiary)">▸</span>
+          </button>
+        `
+          )
+          .join("")}
+      </div>
+    `
+        : ""
+    }
+  `;
+
+  document.getElementById("favToggleBtn")?.addEventListener("click", () => {
+    if (state.favorites.has(stop.id)) state.favorites.delete(stop.id);
+    else state.favorites.add(stop.id);
+    saveState();
+    renderVisibleStops();
+    renderSheet();
+  });
+
+  document.getElementById("openRecycleCardBtn")?.addEventListener("click", openRecycleModal);
+
+  document.getElementById("expandWeekBtn")?.addEventListener("click", () => {
+    setSheetState(state.sheetState === "expanded" ? "half" : "expanded");
+  });
+
+  document.getElementById("reminderBtn")?.addEventListener("click", () => toggleWebReminder(stop, info));
+
+  sheetContent.querySelectorAll(".alt-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const target = state.stops.find((s) => s.id === btn.dataset.stopId);
+      if (target) {
+        selectStop(target, true);
+        setSheetState("half");
+      }
+    });
+  });
+}
+
+async function toggleWebReminder(stop, info) {
+  if (state.reminderStopId === stop.id) {
+    clearTimeout(state.reminderTimerId);
+    state.reminderTimerId = null;
+    state.reminderStopId = null;
+    renderSheet();
+    return;
+  }
+
+  if ("Notification" in window && Notification.permission === "default") {
+    try {
+      await Notification.requestPermission();
+    } catch {}
+  }
+
+  const triggerMs = info.arrivalDate.getTime() - 10 * 60 * 1000 - Date.now();
+  state.reminderStopId = stop.id;
+  if (triggerMs > 0 && triggerMs < 12 * 3600 * 1000) {
+    state.reminderTimerId = setTimeout(() => {
+      const msg = `📍 ${stop.n} 10 分鐘後垃圾車到達！今日回收：${info.collectionSummary.recycleTitle}`;
+      if ("Notification" in window && Notification.permission === "granted") {
+        new Notification("倒垃圾提醒", { body: msg });
+      } else {
+        alert(msg);
+      }
+      state.reminderStopId = null;
+      renderSheet();
+    }, triggerMs);
+  }
+  renderSheet();
+}
+
+function setSheetState(next) {
+  state.sheetState = next;
+  bottomSheet.className = `bottom-sheet state-${next}`;
+  renderSheet();
+}
+
+// Modals
+function openModal(id) {
+  document.getElementById(id)?.classList.remove("hidden");
+}
+function closeModal(id) {
+  document.getElementById(id)?.classList.add("hidden");
+}
+
+function openRecycleModal() {
+  state.recycleFilter = null;
+  document.getElementById("recycleSearchInput").value = "";
+  renderRecycleModal();
+  openModal("recycleModal");
+}
+
+function renderRecycleModal() {
+  const query = document.getElementById("recycleSearchInput").value.trim().toLowerCase();
+  const chipsEl = document.getElementById("recycleFilterChips");
+  const bodyEl = document.getElementById("recycleModalBody");
+
+  const filterKeys = [null, "flat", "threeD", "other", "general", "foodWaste"];
+  chipsEl.innerHTML = filterKeys
+    .map((key) => {
+      const label = key ? BUCKET_META[key].title : "全部";
+      const active = state.recycleFilter === key ? "active" : "";
+      return `<button class="filter-chip ${active}" data-bucket="${key || ""}" type="button">${label}</button>`;
+    })
+    .join("");
+
+  chipsEl.querySelectorAll(".filter-chip").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.recycleFilter = btn.dataset.bucket || null;
+      renderRecycleModal();
+    });
+  });
+
+  let html = "";
+  if (!query && !state.recycleFilter && state.selectedStop) {
+    const info = computeNextArrival(
+      state.selectedStop,
+      new Date(),
+      walkingMinutesFor(state.selectedStop),
+      state.bufferMinutes,
+      state.holidays,
+      state.liveAlerts
+    );
+    const sum = info.isToday ? info.collectionSummary : info.tomorrowPreview || info.collectionSummary;
+    const tone = TONE_STYLE[sum.tone] || TONE_STYLE.recycleAll;
+    if (sum.recycleExamples?.length) {
+      html += `
+        <div class="list-card" style="background:${tone.bg};border:1px solid ${tone.border}">
+          <div style="font-weight:800;color:${tone.color}">${tone.icon} ${info.isToday ? "今日" : "下次"}：${escapeHtml(sum.recycleTitle)}</div>
+          ${sum.recycleExamples.map((e) => `<div class="tip-text">• ${escapeHtml(e)}</div>`).join("")}
+        </div>
+      `;
+    }
+  }
+
+  const matched = state.recycleItems.filter((item) => {
+    if (state.recycleFilter && item.bucket !== state.recycleFilter) return false;
+    if (!query) return true;
+    return (
+      item.name.toLowerCase().includes(query) ||
+      item.categoryLabel.toLowerCase().includes(query) ||
+      item.tip.toLowerCase().includes(query) ||
+      (item.keywords || []).some((k) => k.toLowerCase().includes(query))
+    );
+  });
+
+  html += matched
+    .map((item) => {
+      const bm = BUCKET_META[item.bucket] || BUCKET_META.other;
+      return `
+        <div class="list-card">
+          <div class="list-card-row">
+            <strong style="font-size:14.5px">${escapeHtml(item.name)}</strong>
+            <span class="badge-pill" style="background:${bm.color}22;color:${bm.color}">${bm.title}</span>
+          </div>
+          <div class="tip-text">${escapeHtml(item.tip)}</div>
+          ${state.city === "taipei" ? `<div style="font-size:11.5px;font-weight:600;color:${bm.color}">${bm.hint}</div>` : ""}
+        </div>
+      `;
+    })
+    .join("");
+
+  bodyEl.innerHTML = html || `<div class="loading-state">找不到符合「${escapeHtml(query)}」的物品</div>`;
+}
+
+function renderSearchModal() {
+  const q = document.getElementById("stopSearchInput").value.trim().toLowerCase();
+  const bodyEl = document.getElementById("stopSearchBody");
+
+  const favStops = !q ? state.stops.filter((s) => state.favorites.has(s.id)) : [];
+  const filtered = (
+    q
+      ? state.stops.filter(
+          (s) =>
+            s.n.toLowerCase().includes(q) ||
+            (s.d || "").toLowerCase().includes(q) ||
+            (s.v || "").toLowerCase().includes(q)
+        )
+      : state.stops
+  ).slice(0, 60);
+
+  const renderRow = (s) => `
+    <button class="alt-btn" data-stop-id="${escapeHtml(s.id)}" type="button">
+      <div>
+        <div class="alt-name">${escapeHtml(s.n)}</div>
+        <div class="alt-sub">${escapeHtml([s.d, s.v].filter(Boolean).join(" "))}</div>
+      </div>
+      <strong style="color:var(--accent);font-variant-numeric:tabular-nums">${escapeHtml(s.a)}</strong>
+    </button>
+  `;
+
+  let html = "";
+  if (favStops.length) {
+    html += `<div class="section-heading">我的收藏清運點</div>` + favStops.map(renderRow).join("");
+  }
+  html +=
+    `<div class="section-heading" style="margin-top:${favStops.length ? 12 : 0}px">${CITIES[state.city].displayName}清運點（共 ${state.stops.length.toLocaleString()} 筆）</div>` +
+    (filtered.length ? filtered.map(renderRow).join("") : `<div class="loading-state">查無相符清運點</div>`);
+
+  bodyEl.innerHTML = html;
+  bodyEl.querySelectorAll(".alt-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const target = state.stops.find((s) => s.id === btn.dataset.stopId);
+      if (target) {
+        selectStop(target, true);
+        closeModal("searchModal");
+      }
+    });
+  });
+}
+
+function renderSettingsModal() {
+  const body = document.getElementById("settingsBody");
+  const cityMeta = CITIES[state.city];
+  body.innerHTML = `
+    <div class="list-card" style="background:rgba(26,158,97,0.12);border:1px solid rgba(26,158,97,0.28)">
+      <strong style="font-size:14.5px;color:#1A9E61">📱 加到 iPhone 主畫面（像原生 App 一樣使用）</strong>
+      <div class="tip-text">
+        1. 用 iPhone <strong>Safari</strong> 開啟本頁<br/>
+        2. 點底部中間的「<strong>分享</strong>」按鈕（方框＋向上箭頭）<br/>
+        3. 往下滑點「<strong>加入主畫面</strong>」→ 按「新增」即可免裝 App Store 全螢幕使用！
+      </div>
+    </div>
+
+    <div class="list-card">
+      <div class="list-card-row">
+        <strong>出門保守緩衝時間</strong>
+        <select id="bufferSelect" style="font-size:14px;padding:4px 8px;border-radius:8px;">
+          ${[0, 2, 3, 5, 8, 10]
+            .map(
+              (m) =>
+                `<option value="${m}" ${m === state.bufferMinutes ? "selected" : ""}>${
+                  m === 0 ? "不額外緩衝" : `提早 ${m} 分鐘`
+                }</option>`
+            )
+            .join("")}
+        </select>
+      </div>
+      <div class="tip-text">系統會自動把「步行時間＋緩衝時間」扣掉，算出最保險的出門時刻，避免走到巷口車已開走。</div>
+    </div>
+
+    <div class="list-card">
+      <strong>目前資料狀態</strong>
+      <div class="tip-text">
+        • 目前縣市：${cityMeta.displayName}（已載入 ${state.stops.length.toLocaleString()} 個清運點）<br/>
+        • 即時 GPS：${cityMeta.supportsLiveGPS ? "支援（每 30 秒於前景自動更新）" : "表定時刻預估（此縣市未公開即時車機）"}<br/>
+        • 省電設計：僅點擊定位鈕時執行單次定位，絕不背景持續耗電。
+      </div>
+    </div>
+
+    <div class="list-card">
+      <strong>官方環保局與停班課公告</strong>
+      <div class="list-card-row" style="margin-top:4px">
+        <a href="${cityMeta.epaUrl}" target="_blank" rel="noopener" style="color:var(--accent);font-weight:600;text-decoration:none">
+          前往${cityMeta.displayName}環保局 ↗
+        </a>
+        <a href="https://www.dgpa.gov.tw/" target="_blank" rel="noopener" style="color:var(--accent);font-weight:600;text-decoration:none">
+          人事總處停班停課 ↗
+        </a>
+      </div>
+    </div>
+  `;
+
+  document.getElementById("bufferSelect")?.addEventListener("change", (e) => {
+    state.bufferMinutes = Number(e.target.value);
+    saveState();
+    renderSheet();
+  });
+}
+
+// Single-shot GPS locate (battery-safe)
+function locateUserOnce() {
+  if (!navigator.geolocation) {
+    alert("此瀏覽器不支援定位功能，請手動選擇縣市或搜尋地址。");
+    return;
+  }
+  const btn = document.getElementById("locateBtn");
+  btn.textContent = "…";
+  navigator.geolocation.getCurrentPosition(
+    async (pos) => {
+      btn.textContent = "◎";
+      const lat = pos.coords.latitude;
+      const lng = pos.coords.longitude;
+      state.userCoord = { lat, lng };
+
+      if (userMarker) userMarker.remove();
+      userMarker = L.circleMarker([lat, lng], {
+        radius: 8,
+        fillColor: "#007AFF",
+        color: "#FFFFFF",
+        weight: 3,
+        fillOpacity: 1,
+      }).addTo(map);
+
+      const nearestCity = nearestCityCode(lat, lng);
+      if (nearestCity !== state.city) {
+        await loadCity(nearestCity, false);
+      }
+      const nearest = findNearestStop(lat, lng);
+      if (nearest) {
+        selectStop(nearest, true);
+      }
+    },
+    () => {
+      btn.textContent = "◎";
+      alert("無法取得定位，請確認 Safari 定位權限已開啟，或直接搜尋路名。");
+    },
+    { enableHighAccuracy: false, timeout: 8000, maximumAge: 60000 }
+  );
+}
+
+async function refreshLiveTrucks(force = false) {
+  if (document.visibilityState === "hidden") return;
+  const cityMeta = CITIES[state.city];
+  if (!cityMeta?.supportsLiveGPS) {
+    state.liveSnapshot = { liveSupported: false, trucks: [] };
+    truckLayer.clearLayers();
+    renderSheet();
+    return;
+  }
+  if (!force && state.selectedStop) {
+    const info = computeNextArrival(
+      state.selectedStop,
+      new Date(),
+      walkingMinutesFor(state.selectedStop),
+      state.bufferMinutes,
+      state.holidays,
+      state.liveAlerts
+    );
+    if (!info.isWithinActiveLiveWindow) return;
+  }
+  const data = await fetchJsonSafe(`${WORKER_BASE_URL}/live/${state.city}`, null);
+  if (data) {
+    state.liveSnapshot = data;
+    renderLiveTrucks();
+    renderSheet();
+  }
+}
+
+// Event bindings
+citySelect.addEventListener("change", (e) => loadCity(e.target.value, true));
+document.getElementById("locateBtn").addEventListener("click", locateUserOnce);
+document.getElementById("openSearchBtn").addEventListener("click", () => {
+  document.getElementById("stopSearchInput").value = "";
+  renderSearchModal();
+  openModal("searchModal");
+});
+document.getElementById("openSettingsBtn").addEventListener("click", () => {
+  renderSettingsModal();
+  openModal("settingsModal");
+});
+document.getElementById("sheetHandleBtn").addEventListener("click", () => {
+  const order = ["collapsed", "half", "expanded"];
+  const next = order[(order.indexOf(state.sheetState) + 1) % order.length];
+  setSheetState(next);
+});
+document.getElementById("recycleSearchInput").addEventListener("input", renderRecycleModal);
+document.getElementById("stopSearchInput").addEventListener("input", renderSearchModal);
+
+document.querySelectorAll("[data-close]").forEach((btn) => {
+  btn.addEventListener("click", () => closeModal(btn.dataset.close));
+});
+document.querySelectorAll(".modal-backdrop").forEach((el) => {
+  el.addEventListener("click", (e) => {
+    if (e.target === el) el.classList.add("hidden");
+  });
+});
+
+map.on("moveend zoomend", renderVisibleStops);
+
+// Bootstrap
+async function bootstrap() {
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("./sw.js").catch(() => {});
+  }
+
+  const [holidays, recycleItems, alertsPayload] = await Promise.all([
+    fetchJsonSafe("./holidays.json", []),
+    fetchJsonSafe("./recycle_items.json", []),
+    fetchJsonSafe(`${WORKER_BASE_URL}/alerts`, { alerts: [] }),
+  ]);
+
+  state.holidays = holidays || [];
+  state.recycleItems = recycleItems || [];
+  state.liveAlerts = alertsPayload?.alerts || [];
+
+  await loadCity(state.city, true);
+
+  // Foreground-only lightweight refresh every 30s (0% battery when tab hidden)
+  setInterval(() => {
+    if (document.visibilityState === "visible") {
+      renderSheet();
+      refreshLiveTrucks(false);
+    }
+  }, 30000);
+}
+
+bootstrap();
