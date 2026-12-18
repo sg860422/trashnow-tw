@@ -22,6 +22,8 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>僅於您開啟 App 尋找附近垃圾車清運點時進行單次定位，絕不在背景持續耗電定位。</string>
 	<key>NSSupportsLiveActivities</key>
