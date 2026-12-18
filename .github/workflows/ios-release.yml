@@ -75,9 +75,15 @@ jobs:
           WIDGET_PROF: ${{ secrets.WIDGET_PROVISIONING_PROFILE_BASE64 }}
           API_KEY: ${{ secrets.APP_STORE_CONNECT_API_KEY_P8_BASE64 }}
           API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APP_PWD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
         run: |
-          if [ -z "$TEAM_ID" ] || [ -z "$P12" ] || [ -z "$APP_PROF" ] || [ -z "$WIDGET_PROF" ] || [ -z "$API_KEY" ] || [ -z "$API_KEY_ID" ]; then
-            echo "::error::Missing required Apple Developer secrets."
+          if [ -z "$TEAM_ID" ] || [ -z "$P12" ] || [ -z "$APP_PROF" ] || [ -z "$WIDGET_PROF" ]; then
+            echo "::error::Missing signing secrets (APPLE_TEAM_ID, P12, or Provisioning Profiles)."
+            exit 1
+          fi
+          if [ -z "$API_KEY" ] && { [ -z "$APPLE_ID" ] || [ -z "$APP_PWD" ]; }; then
+            echo "::error::Provide either App Store Connect API Key secrets OR APPLE_ID + APPLE_APP_SPECIFIC_PASSWORD."
             exit 1
           fi
 
@@ -194,25 +200,25 @@ jobs:
             -exportPath "$RUNNER_TEMP/export" \
             -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist"
 
-      - name: Upload IPA to TestFlight via App Store Connect API
+      - name: Upload IPA to TestFlight
         env:
           API_KEY_BASE64: ${{ secrets.APP_STORE_CONNECT_API_KEY_P8_BASE64 }}
           API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
           ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APP_PWD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
-          mkdir -p ~/.appstoreconnect/private_keys
-          echo "$API_KEY_BASE64" | base64 --decode > ~/.appstoreconnect/private_keys/AuthKey_${API_KEY_ID}.p8
           IPA_PATH=$(find "$RUNNER_TEMP/export" -name "*.ipa" | head -n 1)
           echo "Uploading IPA: $IPA_PATH"
-          if [ -n "$ISSUER_ID" ]; then
-            xcrun altool --upload-app \
-              -f "$IPA_PATH" \
-              -t ios \
-              --apiKey "$API_KEY_ID" \
-              --apiIssuer "$ISSUER_ID"
+          if [ -n "$API_KEY_BASE64" ] && [ -n "$API_KEY_ID" ]; then
+            mkdir -p ~/.appstoreconnect/private_keys
+            echo "$API_KEY_BASE64" | base64 --decode > ~/.appstoreconnect/private_keys/AuthKey_${API_KEY_ID}.p8
+            if [ -n "$ISSUER_ID" ]; then
+              xcrun altool --upload-app -f "$IPA_PATH" -t ios --apiKey "$API_KEY_ID" --apiIssuer "$ISSUER_ID"
+            else
+              xcrun altool --upload-app -f "$IPA_PATH" -t ios --apiKey "$API_KEY_ID"
+            fi
           else
-            xcrun altool --upload-app \
-              -f "$IPA_PATH" \
-              -t ios \
-              --apiKey "$API_KEY_ID"
+            xcrun altool --upload-app -f "$IPA_PATH" -t ios -u "$APPLE_ID" -p "$APP_PWD" --asc-provider "$TEAM_ID"
           fi
