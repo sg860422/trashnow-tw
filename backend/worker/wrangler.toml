@@ -1,6 +1,12 @@
 name = "trashnow-live-proxy"
 main = "src/index.ts"
-compatibility_date = "2026-01-01"
+compatibility_date = "2026-12-18"
+
+[observability]
+enabled = true
+
+[observability.traces]
+enabled = true
 
 [vars]
 STATIC_BASE_URL = "https://sg860422.github.io/trashnow-tw"

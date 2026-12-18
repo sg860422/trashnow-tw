@@ -8,7 +8,7 @@ public enum AppConfig {
     public static let staticBaseURL: URL? = URL(string: "https://sg860422.github.io/trashnow-tw")
 
     /// Free Cloudflare Workers proxy base URL for live GPS & NCDR typhoon alerts.
-    public static let workerBaseURL: URL? = nil // e.g. URL(string: "https://trashnow-live-proxy.<account>.workers.dev")
+    public static let workerBaseURL: URL? = URL(string: "https://trashnow-live-proxy.chaogisong.workers.dev")
 
     /// Default conservative buffer (minutes) before scheduled arrival so users never miss the truck.
     public static let defaultBufferMinutes = 3
