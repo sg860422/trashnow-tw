@@ -57,6 +57,12 @@ html, body {
   z-index: 1;
 }
 
+@media (prefers-color-scheme: dark) {
+  .leaflet-tile-pane {
+    filter: invert(92%) hue-rotate(180deg) brightness(95%) contrast(92%);
+  }
+}
+
 .leaflet-control-attribution {
   font-size: 10px !important;
   opacity: 0.65;

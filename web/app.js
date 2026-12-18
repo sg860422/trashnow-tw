@@ -44,14 +44,15 @@ const state = {
   reminderStopId: null,
 };
 
-// Map setup
-const isDark = window.matchMedia?.("(prefers-color-scheme: dark)").matches;
-const tileUrl = isDark
-  ? "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png"
-  : "https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png";
+// Map setup — Official Taiwan NLSC EMAP (內政部國土測繪中心臺灣通用電子地圖): 100% free, no API key, crisp Traditional Chinese street/alley labels
+const tileUrl = "https://wmts.nlsc.gov.tw/wmts/EMAP/default/GoogleMapsCompatible/{z}/{y}/{x}";
 
 const map = L.map("map", { zoomControl: false, attributionControl: true }).setView([25.0414, 121.5519], 15);
-L.tileLayer(tileUrl, { maxZoom: 19, attribution: "&copy; OpenStreetMap &copy; CARTO" }).addTo(map);
+L.tileLayer(tileUrl, {
+  maxZoom: 19,
+  maxNativeZoom: 18,
+  attribution: "&copy; 內政部國土測繪中心",
+}).addTo(map);
 
 const stopLayer = L.layerGroup().addTo(map);
 const truckLayer = L.layerGroup().addTo(map);
