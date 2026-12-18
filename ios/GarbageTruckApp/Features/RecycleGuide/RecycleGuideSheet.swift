@@ -68,16 +68,16 @@ struct RecycleGuideSheet: View {
                                     .foregroundStyle(item.bucket.tintColor)
                                     .padding(.horizontal, 8)
                                     .padding(.vertical, 3)
-                                    .background(item.bucket.tintColor.opacity(0.14), in: Capsule())
+                                    .background(item.bucket.tintColor.opacity(0.16), in: Capsule())
                             }
 
                             Text(item.tip)
                                 .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(TrashNowTheme.secondaryText)
 
                             if viewModel.selectedCity == .taipei {
                                 Text(item.bucket.taipeiScheduleHint)
-                                    .font(.caption2.weight(.medium))
+                                    .font(.caption2.weight(.semibold))
                                     .foregroundStyle(item.bucket.tintColor)
                             }
                         }
@@ -106,7 +106,11 @@ struct RecycleGuideSheet: View {
                 .font(.caption.weight(.semibold))
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
-                .background(isSelected ? Color.accentColor : Color(.secondarySystemBackground), in: Capsule())
+                .background(isSelected ? TrashNowTheme.accentSolidFill : TrashNowTheme.controlSurface, in: Capsule())
+                .overlay(
+                    Capsule()
+                        .stroke(isSelected ? Color.clear : TrashNowTheme.controlBorder, lineWidth: 1)
+                )
                 .foregroundStyle(isSelected ? .white : .primary)
         }
         .buttonStyle(.plain)

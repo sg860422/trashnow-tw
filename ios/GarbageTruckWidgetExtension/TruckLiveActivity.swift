@@ -18,31 +18,32 @@ struct TrashNowLiveActivity: Widget {
                     Spacer()
                     HStack(spacing: 4) {
                         Circle()
-                            .fill(context.state.isLiveGPS ? Color.green : Color.secondary)
+                            .fill(context.state.isLiveGPS ? WidgetTheme.accentForeground : WidgetTheme.secondaryText)
                             .frame(width: 6, height: 6)
                         Text(context.state.isLiveGPS ? "即時 GPS" : "表定預估")
                             .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(context.state.isLiveGPS ? WidgetTheme.accentForeground : WidgetTheme.secondaryText)
                     }
                 }
 
                 HStack(alignment: .lastTextBaseline) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("預計到達倒數")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(WidgetTheme.secondaryText)
                         Text(timerInterval: Date()...max(Date(), context.state.estimatedArrival), countsDown: true)
                             .font(.system(.title, design: .rounded).weight(.bold))
                             .monospacedDigit()
+                            .foregroundStyle(.primary)
                     }
                     Spacer()
                     VStack(alignment: .trailing, spacing: 2) {
                         Text("建議出門")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(WidgetTheme.secondaryText)
                         Text(ScheduleCalculator.formatTimeHHmm(context.state.suggestedDeparture))
-                            .font(.headline.monospacedDigit())
-                            .foregroundStyle(Color.accentColor)
+                            .font(.headline.weight(.bold).monospacedDigit())
+                            .foregroundStyle(WidgetTheme.accentForeground)
                     }
                 }
 
@@ -50,18 +51,19 @@ struct TrashNowLiveActivity: Widget {
                 HStack(spacing: 6) {
                     Image(systemName: "arrow.3.trianglepath")
                         .font(.caption.weight(.bold))
-                        .foregroundStyle(.green)
+                        .foregroundStyle(WidgetTheme.accentForeground)
                     Text("今日回收：\(context.state.recycleHeadline)")
                         .font(.caption.weight(.bold))
+                        .foregroundStyle(.primary)
                     Text("· \(context.state.recycleDetail)")
                         .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(WidgetTheme.secondaryText)
                         .lineLimit(1)
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.green.opacity(0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .background(WidgetTheme.accentForeground.opacity(0.16), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
             .padding(16)
             .activityBackgroundTint(Color(.systemBackground))
@@ -75,6 +77,7 @@ struct TrashNowLiveActivity: Widget {
                             .foregroundStyle(.yellow)
                         Text(context.attributes.stopName)
                             .font(.caption.weight(.semibold))
+                            .foregroundStyle(.white)
                             .lineLimit(1)
                     }
                 }
@@ -82,22 +85,24 @@ struct TrashNowLiveActivity: Widget {
                     VStack(alignment: .trailing, spacing: 2) {
                         Text(timerInterval: Date()...max(Date(), context.state.estimatedArrival), countsDown: true)
                             .font(.title3.weight(.bold).monospacedDigit())
+                            .foregroundStyle(.white)
                             .multilineTextAlignment(.trailing)
                         Text("建議 \(ScheduleCalculator.formatTimeHHmm(context.state.suggestedDeparture)) 出門")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(WidgetTheme.islandSecondaryText)
                     }
                 }
                 DynamicIslandExpandedRegion(.bottom) {
                     HStack(spacing: 6) {
                         Image(systemName: "arrow.3.trianglepath")
                             .font(.caption2.weight(.bold))
-                            .foregroundStyle(.green)
+                            .foregroundStyle(WidgetTheme.islandGreen)
                         Text(context.state.recycleHeadline)
                             .font(.caption.weight(.bold))
+                            .foregroundStyle(.white)
                         Text(context.state.recycleDetail)
                             .font(.caption2)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(WidgetTheme.islandSecondaryText)
                             .lineLimit(1)
                         Spacer(minLength: 0)
                     }
@@ -108,12 +113,13 @@ struct TrashNowLiveActivity: Widget {
                     Image(systemName: "truck.box.fill")
                         .foregroundStyle(.yellow)
                     Circle()
-                        .fill(context.state.isLiveGPS ? Color.green : Color.gray)
+                        .fill(context.state.isLiveGPS ? WidgetTheme.islandGreen : Color.white.opacity(0.6))
                         .frame(width: 5, height: 5)
                 }
             } compactTrailing: {
                 Text(timerInterval: Date()...max(Date(), context.state.estimatedArrival), countsDown: true)
                     .font(.caption.weight(.bold).monospacedDigit())
+                    .foregroundStyle(.white)
                     .frame(maxWidth: 46)
             } minimal: {
                 Image(systemName: "truck.box.fill")

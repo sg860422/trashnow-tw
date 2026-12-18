@@ -34,6 +34,7 @@ final class AppViewModel {
     var bufferMinutes: Int = AppGroupStore.shared.bufferMinutes
     var isLoadingCity: Bool = false
     var isLocatingUser: Bool = false
+    var lastSelectionFromSearch: Bool = false
     var cameraPosition: MapCameraPosition = .automatic
 
     // MARK: - Sheets
@@ -171,6 +172,7 @@ final class AppViewModel {
         switch phase {
         case .active:
             now = Date()
+            liveActivityManager.restoreExistingActivityIfAny()
             startForegroundTimers()
             // Re-filter the 5 upcoming stops when returning to foreground so passed stops drop off immediately
             if !stops.isEmpty {
@@ -273,9 +275,10 @@ final class AppViewModel {
         }
     }
 
-    func selectStop(_ stop: TrashStop, centerMap: Bool = true) async {
+    func selectStop(_ stop: TrashStop, centerMap: Bool = true, fromSearch: Bool = false) async {
         triggerHaptic(.light)
         selectedStop = stop
+        lastSelectionFromSearch = fromSearch
         // Instant heuristic walking minutes first, then refine asynchronously via MKDirections
         walkingMinutes = locationService.cachedOrHeuristicWalkingMinutes(to: stop)
 

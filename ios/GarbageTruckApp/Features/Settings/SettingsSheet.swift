@@ -21,7 +21,7 @@ struct SettingsSheet: View {
                                 Spacer()
                                 Text(stop.name)
                                     .font(.caption)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(TrashNowTheme.secondaryText)
                                     .lineLimit(1)
                             }
                         }
@@ -45,7 +45,7 @@ struct SettingsSheet: View {
                         Spacer()
                         Text(viewModel.selectedCity.supportsLiveGPS ? "支援（依環保局訊號）" : "表定時刻模式")
                             .font(.subheadline)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(TrashNowTheme.secondaryText)
                     }
                 }
 
@@ -78,8 +78,8 @@ struct SettingsSheet: View {
                         Label("通知權限", systemImage: "bell.badge")
                         Spacer()
                         Text(notificationStatusLabel)
-                            .font(.subheadline)
-                            .foregroundStyle(viewModel.notificationManager.authorizationStatus == .authorized ? .green : .orange)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(viewModel.notificationManager.authorizationStatus == .authorized ? TrashNowTheme.accentForeground : TrashNowTheme.warningForeground)
                     }
                 }
             }
@@ -124,7 +124,7 @@ private struct WeeklyScheduleDetailView: View {
                         }
                     }
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(TrashNowTheme.secondaryText)
                 }
                 .padding(.vertical, 2)
             }
@@ -134,17 +134,17 @@ private struct WeeklyScheduleDetailView: View {
                     HStack(spacing: 12) {
                         Text(row.weekdayLabel)
                             .font(.subheadline.weight(row.isToday ? .bold : .medium))
-                            .foregroundStyle(row.isToday ? Color.accentColor : .primary)
+                            .foregroundStyle(row.isToday ? TrashNowTheme.accentForeground : .primary)
                             .frame(width: 36, alignment: .leading)
 
                         VStack(alignment: .leading, spacing: 2) {
                             Text(row.summary.recycleTitle)
                                 .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(row.summary.isCollectionDay ? row.summary.tone.primaryColor : .secondary)
+                                .foregroundStyle(row.summary.isCollectionDay ? row.summary.tone.primaryColor : TrashNowTheme.secondaryText)
                             if row.summary.isCollectionDay {
                                 Text(row.summary.recycleSubtitle)
                                     .font(.caption2)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(TrashNowTheme.secondaryText)
                                     .lineLimit(1)
                             }
                         }
@@ -154,11 +154,11 @@ private struct WeeklyScheduleDetailView: View {
                         if row.summary.isCollectionDay {
                             Text(stop.arrivalTime)
                                 .font(.subheadline.monospacedDigit())
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(TrashNowTheme.secondaryText)
                         } else {
                             Text("停收")
-                                .font(.caption)
-                                .foregroundStyle(.tertiary)
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(TrashNowTheme.subtleText)
                         }
                     }
                     .padding(.vertical, 2)

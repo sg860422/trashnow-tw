@@ -70,7 +70,7 @@ struct StopSearchSheet: View {
     private func stopRow(_ stop: TrashStop) -> some View {
         Button {
             Task {
-                await viewModel.selectStop(stop, centerMap: true)
+                await viewModel.selectStop(stop, centerMap: true, fromSearch: true)
                 dismiss()
             }
         } label: {
@@ -81,12 +81,12 @@ struct StopSearchSheet: View {
                         .foregroundStyle(.primary)
                     Text("\(stop.district) \(stop.village) · \(stop.garbageDays.chineseShortSummary)")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(TrashNowTheme.secondaryText)
                 }
                 Spacer()
                 Text(stop.arrivalTime)
                     .font(.subheadline.weight(.bold).monospacedDigit())
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(TrashNowTheme.accentForeground)
             }
         }
     }

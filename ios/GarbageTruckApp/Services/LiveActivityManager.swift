@@ -19,6 +19,9 @@ final class LiveActivityManager {
         if let existing = Activity<TruckActivityAttributes>.activities.first {
             currentActivity = existing
             activeStopID = existing.attributes.stopID
+        } else {
+            currentActivity = nil
+            activeStopID = nil
         }
     }
 
@@ -97,5 +100,21 @@ final class LiveActivityManager {
         }
         currentActivity = nil
         activeStopID = nil
+    }
+
+    /// Synchronously ends all active Live Activities during app termination (`applicationWillTerminate` /
+    /// discarded scene session) before iOS tears down the process. Uses a detached task + semaphore so it
+    /// never deadlocks `@MainActor` while waiting for ActivityKit XPC completion.
+    nonisolated static func endAllActivitiesSynchronously(timeout: TimeInterval = 2.0) {
+        guard !Activity<TruckActivityAttributes>.activities.isEmpty else { return }
+
+        let semaphore = DispatchSemaphore(value: 0)
+        Task.detached(priority: .userInitiated) {
+            for activity in Activity<TruckActivityAttributes>.activities {
+                await activity.end(nil, dismissalPolicy: .immediate)
+            }
+            semaphore.signal()
+        }
+        _ = semaphore.wait(timeout: .now() + timeout)
     }
 }

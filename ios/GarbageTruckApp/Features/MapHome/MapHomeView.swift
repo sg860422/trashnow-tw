@@ -76,8 +76,9 @@ struct MapHomeView: View {
                         }
                         .padding(.horizontal, 12)
                         .padding(.vertical, 10)
-                        .background(.ultraThinMaterial, in: Capsule())
-                        .shadow(color: .black.opacity(0.08), radius: 6, y: 2)
+                        .background(.regularMaterial, in: Capsule())
+                        .overlay(Capsule().stroke(TrashNowTheme.controlBorder, lineWidth: 1))
+                        .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
                     }
                     .foregroundStyle(.primary)
 
@@ -86,17 +87,18 @@ struct MapHomeView: View {
                     } label: {
                         HStack(spacing: 6) {
                             Image(systemName: "magnifyingglass")
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(TrashNowTheme.secondaryText)
                             Text("搜尋清運點或地址")
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(TrashNowTheme.secondaryText)
                                 .lineLimit(1)
                             Spacer()
                         }
                         .padding(.horizontal, 14)
                         .padding(.vertical, 10)
-                        .background(.ultraThinMaterial, in: Capsule())
-                        .shadow(color: .black.opacity(0.08), radius: 6, y: 2)
+                        .background(.regularMaterial, in: Capsule())
+                        .overlay(Capsule().stroke(TrashNowTheme.controlBorder, lineWidth: 1))
+                        .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
                     }
                     .buttonStyle(.plain)
 
@@ -113,8 +115,9 @@ struct MapHomeView: View {
                             }
                         }
                         .frame(width: 40, height: 40)
-                        .background(.ultraThinMaterial, in: Circle())
-                        .shadow(color: .black.opacity(0.08), radius: 6, y: 2)
+                        .background(.regularMaterial, in: Circle())
+                        .overlay(Circle().stroke(TrashNowTheme.controlBorder, lineWidth: 1))
+                        .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
                     }
                     .foregroundStyle(.primary)
                     .accessibilityLabel("重新定位附近清運點")
@@ -125,8 +128,9 @@ struct MapHomeView: View {
                         Image(systemName: "gearshape.fill")
                             .font(.subheadline.weight(.semibold))
                             .frame(width: 40, height: 40)
-                            .background(.ultraThinMaterial, in: Circle())
-                            .shadow(color: .black.opacity(0.08), radius: 6, y: 2)
+                            .background(.regularMaterial, in: Circle())
+                            .overlay(Circle().stroke(TrashNowTheme.controlBorder, lineWidth: 1))
+                            .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
                     }
                     .foregroundStyle(.primary)
                     .accessibilityLabel("設定與一週班表")
@@ -138,18 +142,21 @@ struct MapHomeView: View {
                             .controlSize(.mini)
                         Text(viewModel.isLocatingUser ? "正在自動定位附近未過站清運點…" : "載入\(viewModel.selectedCity.displayName)清運點…")
                             .font(.caption.weight(.medium))
+                            .foregroundStyle(.primary)
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
-                    .background(.ultraThinMaterial, in: Capsule())
-                    .shadow(color: .black.opacity(0.06), radius: 4, y: 2)
+                    .background(.regularMaterial, in: Capsule())
+                    .overlay(Capsule().stroke(TrashNowTheme.controlBorder, lineWidth: 1))
+                    .shadow(color: .black.opacity(0.08), radius: 4, y: 2)
                 } else if !viewModel.hasUpcomingToday && !viewModel.nearbyUpcomingStops.isEmpty {
                     Text("今日已無未過站班次・顯示下次最近 5 站")
                         .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(TrashNowTheme.secondaryText)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5)
-                        .background(.ultraThinMaterial, in: Capsule())
+                        .background(.regularMaterial, in: Capsule())
+                        .overlay(Capsule().stroke(TrashNowTheme.controlBorder, lineWidth: 1))
                 }
 
                 // Special 7-Day Advance Holiday / Typhoon Alert Banner (hidden when no active notice)
@@ -188,12 +195,11 @@ struct MapHomeView: View {
         isRescue: Bool,
         isRescueParked: Bool
     ) -> some View {
-        let rescueOrange = Color(red: 0.96, green: 0.48, blue: 0.06)
         let bgColor: Color = {
-            if isRescue { return rescueOrange }
-            if isSelected { return Color.accentColor }
-            if isFavorite { return Color.orange }
-            return Color(.systemBackground)
+            if isRescue { return TrashNowTheme.rescueSolidFill }
+            if isSelected { return TrashNowTheme.accentSolidFill }
+            if isFavorite { return TrashNowTheme.favoriteSolidFill }
+            return Color(.secondarySystemBackground)
         }()
         let fgColor: Color = (isRescue || isSelected || isFavorite) ? .white : .primary
         let iconName: String = {
@@ -219,9 +225,14 @@ struct MapHomeView: View {
                         .padding(.vertical, 1)
                         .background(
                             (isRescue || isSelected || isFavorite)
-                                ? Color.white.opacity(0.22)
-                                : Color.accentColor.opacity(0.14),
+                                ? Color.white.opacity(0.24)
+                                : TrashNowTheme.accentSoftFill,
                             in: Capsule()
+                        )
+                        .foregroundStyle(
+                            (isRescue || isSelected || isFavorite)
+                                ? Color.white
+                                : TrashNowTheme.accentForeground
                         )
                 }
             }
@@ -232,12 +243,12 @@ struct MapHomeView: View {
             .overlay(
                 Capsule()
                     .stroke(
-                        isSelected ? Color.white : (isRescue ? Color.white.opacity(0.9) : Color.accentColor.opacity(0.35)),
-                        lineWidth: (isSelected || isRescue) ? 2 : 1
+                        isSelected ? Color.white : (isRescue ? Color.white.opacity(0.92) : TrashNowTheme.accentBorder),
+                        lineWidth: (isSelected || isRescue) ? 2 : 1.2
                     )
             )
             .shadow(
-                color: isRescue ? rescueOrange.opacity(0.45) : .black.opacity(isSelected ? 0.28 : 0.16),
+                color: isRescue ? TrashNowTheme.rescueSolidFill.opacity(0.45) : .black.opacity(isSelected ? 0.30 : 0.20),
                 radius: (isSelected || isRescue) ? 7 : 3,
                 y: 2
             )
@@ -245,7 +256,7 @@ struct MapHomeView: View {
             Circle()
                 .fill(bgColor)
                 .frame(width: 7, height: 7)
-                .overlay(Circle().stroke(isRescue ? rescueOrange : Color.accentColor, lineWidth: 1.5))
+                .overlay(Circle().stroke(isRescue ? TrashNowTheme.rescueForeground : TrashNowTheme.accentForeground, lineWidth: 1.5))
         }
         .scaleEffect(isSelected ? 1.1 : (isRescue ? 1.05 : 1.0))
         .animation(.spring(response: 0.25, dampingFraction: 0.78), value: isSelected)
@@ -263,9 +274,9 @@ private struct SpecialAlertBannerView: View {
 
     private var tint: Color {
         switch banner.severity {
-        case .suspended: return Color(red: 0.84, green: 0.22, blue: 0.22)
-        case .warning: return Color.orange
-        case .info: return Color.blue
+        case .suspended: return TrashNowTheme.destructiveForeground
+        case .warning: return TrashNowTheme.warningForeground
+        case .info: return TrashNowTheme.infoForeground
         }
     }
 
@@ -281,8 +292,8 @@ private struct SpecialAlertBannerView: View {
                     .font(.caption.weight(.bold))
                     .foregroundStyle(.primary)
                 Text(banner.message)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(TrashNowTheme.secondaryText)
                     .lineLimit(2)
             }
             Spacer(minLength: 0)
@@ -292,8 +303,8 @@ private struct SpecialAlertBannerView: View {
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .stroke(tint.opacity(0.35), lineWidth: 1)
+                .stroke(tint.opacity(0.45), lineWidth: 1)
         )
-        .shadow(color: .black.opacity(0.08), radius: 6, y: 2)
+        .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
     }
 }

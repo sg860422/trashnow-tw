@@ -73,12 +73,12 @@ const TAICHUNG_GROUP_A = new Set(["中區", "東區", "南區", "西區", "北�
 const TAICHUNG_GROUP_B = new Set(["北區", "西屯區"]);
 
 export const TONE_STYLE = {
-  recycleFlat: { color: "#1A9E61", bg: "rgba(26,158,97,0.12)", border: "rgba(26,158,97,0.28)", icon: "📄" },
-  recycleThreeD: { color: "#1F7AE0", bg: "rgba(31,122,224,0.12)", border: "rgba(31,122,224,0.28)", icon: "📦" },
-  recycleAll: { color: "#14948F", bg: "rgba(20,148,143,0.12)", border: "rgba(20,148,143,0.28)", icon: "♻️" },
-  generalOnly: { color: "#D98A0B", bg: "rgba(217,138,11,0.12)", border: "rgba(217,138,11,0.28)", icon: "🗑️" },
-  restDay: { color: "#6E6E73", bg: "rgba(142,142,147,0.12)", border: "rgba(142,142,147,0.24)", icon: "🌙" },
-  alertSuspended: { color: "#D63838", bg: "rgba(214,56,56,0.13)", border: "rgba(214,56,56,0.34)", icon: "⚠️" },
+  recycleFlat: { color: "var(--tone-flat)", bg: "var(--tone-flat-bg)", border: "var(--tone-flat-border)", icon: "📄" },
+  recycleThreeD: { color: "var(--tone-threed)", bg: "var(--tone-threed-bg)", border: "var(--tone-threed-border)", icon: "📦" },
+  recycleAll: { color: "var(--tone-all)", bg: "var(--tone-all-bg)", border: "var(--tone-all-border)", icon: "♻️" },
+  generalOnly: { color: "var(--tone-general)", bg: "var(--tone-general-bg)", border: "var(--tone-general-border)", icon: "🗑️" },
+  restDay: { color: "var(--tone-rest)", bg: "var(--tone-rest-bg)", border: "var(--tone-rest-border)", icon: "🌙" },
+  alertSuspended: { color: "var(--tone-alert)", bg: "var(--tone-alert-bg)", border: "var(--tone-alert-border)", icon: "⚠️" },
 };
 
 /** Returns Asia/Taipei calendar components regardless of user's device timezone. */

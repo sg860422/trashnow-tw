@@ -133,7 +133,7 @@ private struct TrashWidgetEntryView: View {
                     .foregroundStyle(entry.summary.tone.widgetColor)
                 Text(entry.stopName)
                     .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(WidgetTheme.secondaryText)
                     .lineLimit(1)
             }
 
@@ -154,8 +154,8 @@ private struct TrashWidgetEntryView: View {
             }
 
             Text(entry.isToday ? "建議 \(entry.suggestedDepartureLabel) 出門" : "下次收運預告")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
+                .font(.caption2.weight(.medium))
+                .foregroundStyle(WidgetTheme.secondaryText)
 
             Spacer(minLength: 0)
 
@@ -171,7 +171,7 @@ private struct TrashWidgetEntryView: View {
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(entry.summary.tone.widgetColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .background(entry.summary.tone.widgetSoftBackground, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
     }
 
@@ -188,7 +188,7 @@ private struct TrashWidgetEntryView: View {
                         .background(Color.secondary.opacity(0.15), in: Capsule())
                     Text(entry.stopName)
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(WidgetTheme.secondaryText)
                         .lineLimit(1)
                 }
 
@@ -203,15 +203,15 @@ private struct TrashWidgetEntryView: View {
                 }
 
                 Text(entry.isToday ? "建議 \(entry.suggestedDepartureLabel) 出門" : "今日停收・下次收運")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(WidgetTheme.secondaryText)
 
                 Spacer(minLength: 0)
 
                 if let banner = entry.specialBanner {
                     Label(banner.shortTag, systemImage: "exclamationmark.triangle.fill")
                         .font(.caption2.weight(.bold))
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(WidgetTheme.warningForeground)
                 }
             }
 
@@ -220,7 +220,7 @@ private struct TrashWidgetEntryView: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text(entry.isToday ? "今日回收分類" : "下次回收預告")
                     .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(WidgetTheme.secondaryText)
 
                 Label(entry.summary.recycleTitle, systemImage: entry.summary.tone.widgetSymbol)
                     .font(.subheadline.weight(.bold))
@@ -229,7 +229,7 @@ private struct TrashWidgetEntryView: View {
 
                 Text(entry.summary.recycleSubtitle)
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(WidgetTheme.secondaryText)
                     .lineLimit(3)
 
                 Spacer(minLength: 0)
@@ -238,16 +238,18 @@ private struct TrashWidgetEntryView: View {
                     if entry.summary.hasGeneralTrash {
                         Text("一般垃圾")
                             .font(.caption2.weight(.semibold))
+                            .foregroundStyle(WidgetTheme.warningForeground)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
-                            .background(Color.orange.opacity(0.15), in: Capsule())
+                            .background(WidgetTheme.warningForeground.opacity(0.16), in: Capsule())
                     }
                     if entry.summary.hasFoodWaste {
                         Text("廚餘")
                             .font(.caption2.weight(.semibold))
+                            .foregroundStyle(WidgetTheme.foodWasteForeground)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
-                            .background(Color.brown.opacity(0.15), in: Capsule())
+                            .background(WidgetTheme.foodWasteForeground.opacity(0.16), in: Capsule())
                     }
                 }
             }

@@ -22,11 +22,11 @@ const STORAGE = {
 };
 
 const BUCKET_META = {
-  flat: { title: "平面類回收", color: "#1A9E61", hint: "臺北市：每週一、五收運" },
-  threeD: { title: "立體類回收", color: "#1F7AE0", hint: "臺北市：每週二、四、六收運" },
-  other: { title: "其他類回收", color: "#8E44AD", hint: "臺北市：每週一、二、四、五、六皆收" },
-  general: { title: "一般垃圾", color: "#D98A0B", hint: "裝入專用袋丟入一般垃圾車" },
-  foodWaste: { title: "廚餘", color: "#8B5E3C", hint: "瀝乾水分倒入廚餘桶" },
+  flat: { title: "平面類回收", color: "var(--tone-flat)", bg: "var(--tone-flat-bg)", hint: "臺北市：每週一、五收運" },
+  threeD: { title: "立體類回收", color: "var(--tone-threed)", bg: "var(--tone-threed-bg)", hint: "臺北市：每週二、四、六收運" },
+  other: { title: "其他類回收", color: "var(--bucket-other)", bg: "rgba(176,120,255,0.16)", hint: "臺北市：每週一、二、四、五、六皆收" },
+  general: { title: "一般垃圾", color: "var(--tone-general)", bg: "var(--tone-general-bg)", hint: "裝入專用袋丟入一般垃圾車" },
+  foodWaste: { title: "廚餘", color: "var(--bucket-food)", bg: "rgba(190,145,95,0.18)", hint: "瀝乾水分倒入廚餘桶" },
 };
 
 const state = {
@@ -47,6 +47,7 @@ const state = {
   sheetState: "half",
   reminderTimerId: null,
   reminderStopId: null,
+  selectedFromSearch: false,
 };
 
 // Map setup — Official Taiwan NLSC EMAP (內政部國土測繪中心臺灣通用電子地圖): 100% free, no API key, crisp Traditional Chinese street/alley labels
@@ -218,8 +219,9 @@ function walkingMinutesFor(stop) {
   return estimateWalkingMinutes(m);
 }
 
-function selectStop(stop, centerMap = true) {
+function selectStop(stop, centerMap = true, fromSearch = false) {
   state.selectedStop = stop;
+  state.selectedFromSearch = fromSearch;
   saveState();
   if (centerMap) {
     map.setView([stop.la, stop.lo], Math.max(map.getZoom(), 16), { animate: true });
@@ -263,7 +265,15 @@ function renderSheet() {
   const locText = [cityMeta.displayName, stop.d, stop.v].filter(Boolean).join(" ");
   const stay = stayDurationMinutes(stop);
   const rescue = state.fastestCatchable;
-  const isRescueParked = rescue?.stop.id === stop.id && rescue?.isCurrentlyParked;
+  const isRescue = rescue?.stop.id === stop.id;
+  const isRescueParked = isRescue && rescue?.isCurrentlyParked;
+  const isNearestRoutine = state.nearbyFive[0]?.stop.id === stop.id;
+  const navMode =
+    isRescue && (!isFav || isRescueParked)
+      ? "rescue"
+      : !isFav && (state.selectedFromSearch || (!isNearestRoutine && walkMins >= 3))
+      ? "highlighted"
+      : "subtle";
   const appleMapsUrl = `https://maps.apple.com/?daddr=${stop.la},${stop.lo}&dirflg=w`;
 
   const quickStops = state.nearbyFive.filter((x) => x.stop.id !== rescue?.stop.id);
@@ -287,25 +297,39 @@ function renderSheet() {
 
     <div class="hero-row">
       <div>
-        <div class="hero-label" style="${isRescueParked ? "color:#F57A0F;font-weight:700" : ""}">
+        <div class="hero-label" style="${isRescueParked ? "color:var(--rescue);font-weight:700" : ""}">
           ${isRescueParked ? "垃圾車停靠中・趕快出門！" : info.isToday ? "下一班垃圾車" : info.isPassedToday ? "今日已過站・下次收運" : "今日停收・下次收運"}
         </div>
         <div class="hero-time-line">
-          <span class="hero-countdown" style="${isRescueParked ? "color:#F57A0F" : ""}">
+          <span class="hero-countdown" style="${isRescueParked ? "color:var(--rescue)" : ""}">
             ${isRescueParked && rescue?.remainingStayMinutes ? `剩 ${rescue.remainingStayMinutes} 分離開` : escapeHtml(formatCountdown(now, info.arrivalDate))}
           </span>
           <span class="hero-scheduled">表定 ${escapeHtml(stop.a)}</span>
         </div>
         ${
           stay
-            ? `<div style="margin-top:4px;font-size:12px;font-weight:600;color:${stay >= 15 ? "#1A9E61" : "var(--text-secondary)"}">${
+            ? `<div style="margin-top:4px;font-size:12px;font-weight:600;color:${stay >= 15 ? "var(--accent)" : "var(--text-secondary)"}">${
                 stay >= 15 ? "⏳ 寬裕長停" : "⏱ 停留約"
               } ${stay} 分鐘${stop.lv ? `（${escapeHtml(stop.a)}–${escapeHtml(stop.lv)}）` : ""}</div>`
             : ""
         }
       </div>
       <div class="depart-col">
-        <span class="walk-label">🚶 步行約 ${walkMins} 分</span>
+        ${
+          navMode === "subtle"
+            ? `<a href="${appleMapsUrl}" target="_blank" rel="noopener" class="walk-nav-btn" aria-label="步行約 ${walkMins} 分鐘，開啟 Apple 地圖步行導航">
+                <span class="walk-nav-icon" aria-hidden="true">🚶</span>
+                <span class="walk-nav-mins">步行 ${walkMins} 分</span>
+                <span class="walk-nav-arrow" aria-hidden="true">↗</span>
+              </a>`
+            : `<a href="${appleMapsUrl}" target="_blank" rel="noopener" class="walk-nav-btn ${navMode}" aria-label="步行約 ${walkMins} 分鐘，開啟 Apple 地圖步行導航">
+                <span class="walk-nav-icon" aria-hidden="true">🚶</span>
+                <span class="walk-nav-text">
+                  <span class="walk-nav-mins">步行 ${walkMins} 分</span>
+                  <span class="walk-nav-sub">${navMode === "rescue" ? "追車導航" : "路線導航"} ↗</span>
+                </span>
+              </a>`
+        }
         ${info.isToday && !isRescueParked ? `<span class="depart-badge">建議 ${formatHHmm(info.suggestedDeparture)} 出門</span>` : ""}
       </div>
     </div>
@@ -324,7 +348,7 @@ function renderSheet() {
       ${displaySummary.extraNote ? `<div class="recycle-extra">${escapeHtml(displaySummary.extraNote)}</div>` : ""}
       ${
         displaySummary.isCollectionDay && !displaySummary.hasRecycling
-          ? `<div style="font-size:12px;font-weight:700;color:#D98A0B">⚠️ 今日無資源回收車，請勿提回收物下樓</div>`
+          ? `<div style="font-size:12px;font-weight:700;color:var(--tone-general)">⚠️ 今日無資源回收車，請勿提回收物下樓</div>`
           : ""
       }
     </button>
@@ -340,9 +364,9 @@ function renderSheet() {
           ${
             rescue
               ? `<button class="filter-chip" data-quick-stop="${escapeHtml(rescue.stop.id)}" type="button"
-                  style="background:${stop.id === rescue.stop.id ? "#F57A0F" : "rgba(245,122,15,0.14)"};color:${stop.id === rescue.stop.id ? "#FFF" : "#F57A0F"};border:1px solid rgba(245,122,15,0.45);border-radius:12px;padding:8px 10px;text-align:left">
+                  style="background:${stop.id === rescue.stop.id ? "var(--rescue-solid)" : "var(--rescue-soft)"};color:${stop.id === rescue.stop.id ? "#FFF" : "var(--rescue)"};border:1px solid ${stop.id === rescue.stop.id ? "transparent" : "var(--rescue-border)"};border-radius:12px;padding:8px 10px;text-align:left">
                   <div>⚡ ${rescue.isCurrentlyParked ? "停靠中" : `最快 ${escapeHtml(rescue.stop.a)}`} · 走${rescue.walkingMinutes}分</div>
-                  <div style="font-size:11px;opacity:0.85;max-width:120px;overflow:hidden;text-overflow:ellipsis">${escapeHtml(rescue.stop.n)}</div>
+                  <div style="font-size:11px;opacity:0.92;max-width:120px;overflow:hidden;text-overflow:ellipsis">${escapeHtml(rescue.stop.n)}</div>
                 </button>`
               : ""
           }
@@ -352,7 +376,7 @@ function renderSheet() {
             <button class="filter-chip ${stop.id === x.stop.id ? "active" : ""}" data-quick-stop="${escapeHtml(x.stop.id)}" type="button"
               style="border-radius:12px;padding:8px 10px;text-align:left">
               <div>${escapeHtml(x.stop.a)} · ${Math.round(x.meters)}m</div>
-              <div style="font-size:11px;opacity:0.8;max-width:110px;overflow:hidden;text-overflow:ellipsis">${escapeHtml(x.stop.n)}</div>
+              <div style="font-size:11px;color:${stop.id === x.stop.id ? "rgba(255,255,255,0.92)" : "var(--text-secondary)"};max-width:110px;overflow:hidden;text-overflow:ellipsis">${escapeHtml(x.stop.n)}</div>
             </button>
           `
             )
@@ -364,11 +388,8 @@ function renderSheet() {
     }
 
     <div style="margin-top:12px;display:flex;flex-direction:column;gap:8px">
-      <a href="${appleMapsUrl}" target="_blank" rel="noopener" class="action-btn primary" style="text-decoration:none">
-        🚶 步行導航至此清運點（Apple 地圖）
-      </a>
-      <button id="reminderBtn" class="action-btn secondary" type="button">
-        ${isReminding ? "🔔 倒數提醒中（點此取消）" : "🔔 提前 10 分鐘提醒"}
+      <button id="reminderBtn" class="action-btn ${isReminding ? "reminding" : "secondary"}" type="button">
+        ${isReminding ? "🔔 提前 10 分鐘提醒" : "🔔 開啟到站提醒"}
       </button>
     </div>
   `;
@@ -506,7 +527,7 @@ function renderRecycleModal() {
         <div class="list-card">
           <div class="list-card-row">
             <strong style="font-size:14.5px">${escapeHtml(item.name)}</strong>
-            <span class="badge-pill" style="background:${bm.color}22;color:${bm.color}">${bm.title}</span>
+            <span class="badge-pill" style="background:${bm.bg};color:${bm.color}">${bm.title}</span>
           </div>
           <div class="tip-text">${escapeHtml(item.tip)}</div>
           ${state.city === "taipei" ? `<div style="font-size:11.5px;font-weight:600;color:${bm.color}">${bm.hint}</div>` : ""}
@@ -557,7 +578,7 @@ function renderSearchModal() {
     btn.addEventListener("click", () => {
       const target = state.stops.find((s) => s.id === btn.dataset.stopId);
       if (target) {
-        selectStop(target, true);
+        selectStop(target, true, true);
         closeModal("searchModal");
       }
     });
@@ -612,8 +633,8 @@ function renderSettingsModal() {
       <div class="tip-text">系統會自動把「步行時間＋緩衝時間」扣掉算出最保險出門時刻。遇到春節或連假清運異動時，首頁會自動提前一週提醒。</div>
     </div>
 
-    <div class="list-card" style="background:rgba(26,158,97,0.12);border:1px solid rgba(26,158,97,0.28)">
-      <strong style="font-size:14px;color:#1A9E61">📱 加到 iPhone 主畫面</strong>
+    <div class="list-card" style="background:var(--accent-soft);border:1px solid var(--accent-border)">
+      <strong style="font-size:14px;color:var(--accent)">📱 加到 iPhone 主畫面</strong>
       <div class="tip-text">
         用 iPhone <strong>Safari</strong> 點底部「分享」→「加入主畫面」，即可全螢幕使用。
       </div>
