@@ -1,0 +1,8 @@
+.DS_Store
+ios/.build/
+ios/DerivedData/
+backend/dist/
+backend/worker/node_modules/
+backend/worker/.wrangler/
+__pycache__/
+*.pyc

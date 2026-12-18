@@ -1,0 +1,55 @@
+{
+  "cities": {
+    "taipei": {
+      "displayName": "臺北市",
+      "liveSupported": false,
+      "epaUrl": "https://www.dep.gov.taipei/",
+      "datasetUrl": "https://data.taipei/api/v1/dataset/6bb3304b-4f46-4bb0-8cd1-60c66dcd1cae?scope=resourceAquire",
+      "format": "taipei_api"
+    },
+    "newtaipei": {
+      "displayName": "新北市",
+      "liveSupported": true,
+      "epaUrl": "https://www.epd.ntpc.gov.tw/",
+      "datasetUrl": "https://data.ntpc.gov.tw/api/datasets/edc3ad26-8ae7-4916-a00b-bc6048d19bf8/json",
+      "liveGpsUrl": "https://data.ntpc.gov.tw/api/datasets/39e17852-9ac9-45b7-bc60-d8d0ed7e3161/json?page=0&size=1000",
+      "format": "ntpc_json"
+    },
+    "taoyuan": {
+      "displayName": "桃園市",
+      "liveSupported": false,
+      "epaUrl": "https://route.tyoem.gov.tw/",
+      "datasetUrl": "https://opendata.tycg.gov.tw/api/v1/rest/datastore/380000000A-001092-001",
+      "format": "generic_json"
+    },
+    "taichung": {
+      "displayName": "臺中市",
+      "liveSupported": true,
+      "epaUrl": "https://cleaner.epb.taichung.gov.tw/",
+      "datasetUrl": "https://datacenter.taichung.gov.tw/swagger/OpenData/c923ad20-2ec6-43b9-b3ab-54527e99f7bc",
+      "format": "taichung_json"
+    },
+    "tainan": {
+      "displayName": "臺南市",
+      "liveSupported": true,
+      "epaUrl": "https://clean.tnepb.gov.tw/",
+      "datasetUrl": "https://data.tainan.gov.tw/api/3/action/datastore_search?resource_id=garbage-stops",
+      "format": "generic_json"
+    },
+    "kaohsiung": {
+      "displayName": "高雄市",
+      "liveSupported": true,
+      "epaUrl": "https://www.ksepb.gov.tw/",
+      "datasetUrl": "https://api.kcg.gov.tw/api/service/Get/e3745180-0d1c-4d5e-b5d7-2e4d3a9e8b92",
+      "format": "generic_json"
+    }
+  },
+  "holidays": {
+    "cdnTemplate": "https://cdn.jsdelivr.net/gh/ruyut/TaiwanCalendar/data/{year}.json",
+    "years": [2026, 2027]
+  },
+  "recycleItems": {
+    "taipeiDatasetUrl": "https://data.taipei/api/v1/dataset/58e185b6-cf71-45bc-8744-1b32342e23b8?scope=resourceAquire"
+  },
+  "ncdrAlertsUrl": "https://alerts.ncdr.nat.gov.tw/JSONAtomFeed.ashx?AlertType=33"
+}

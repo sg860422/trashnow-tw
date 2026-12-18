@@ -1,0 +1,20 @@
+[
+  {"date":"2026-01-01","name":"開國紀念日（元旦）","isHoliday":true,"collectionStatus":"notice","advice":"國定假日多數縣市正常清運，部分路線可能微調，建議提前 5 分鐘。"},
+  {"date":"2026-02-16","name":"農曆除夕","isHoliday":true,"collectionStatus":"adjusted","advice":"除夕六都多改為白天加強清運，夜間停止收運，請留意各市環保局公告。"},
+  {"date":"2026-02-17","name":"春節（初一）","isHoliday":true,"collectionStatus":"suspended","advice":"春節初一至初三六都停收一般垃圾與資源回收。"},
+  {"date":"2026-02-18","name":"春節（初二）","isHoliday":true,"collectionStatus":"suspended","advice":"春節初二六都停收一般垃圾與資源回收。"},
+  {"date":"2026-02-19","name":"春節（初三）","isHoliday":true,"collectionStatus":"suspended","advice":"春節初三六都停收一般垃圾與資源回收。"},
+  {"date":"2026-02-20","name":"春節（初四）","isHoliday":true,"collectionStatus":"adjusted","advice":"初四起各縣市陸續恢復一般垃圾收運，資源回收依各市公告恢復。"},
+  {"date":"2026-02-28","name":"和平紀念日","isHoliday":true,"collectionStatus":"notice","advice":"適逢和平紀念日連假，六都原則上維持週收五日清運。"},
+  {"date":"2026-04-04","name":"兒童節及清明節","isHoliday":true,"collectionStatus":"notice","advice":"清明連假期間多數正常收運，遇週三／週日照常例休。"},
+  {"date":"2026-06-19","name":"端午節","isHoliday":true,"collectionStatus":"notice","advice":"端午節多數縣市維持清運，部分縣市改為白天加強收運。"},
+  {"date":"2026-09-25","name":"中秋節","isHoliday":true,"collectionStatus":"notice","advice":"中秋節多數縣市正常清運，烤肉炭灰請完全澆熄降溫再打包。"},
+  {"date":"2026-10-10","name":"國慶日","isHoliday":true,"collectionStatus":"notice","advice":"國慶日六都多數維持正常清運，遇例休日照常停收。"},
+  {"date":"2026-12-25","name":"行憲紀念日","isHoliday":true,"collectionStatus":"notice","advice":"行憲紀念日正常收運，提醒確認當日回收分類。"},
+  {"date":"2027-01-01","name":"開國紀念日（元旦）","isHoliday":true,"collectionStatus":"notice","advice":"元旦連假多數正常清運，部分定點時間可能微調。"},
+  {"date":"2027-02-05","name":"農曆除夕","isHoliday":true,"collectionStatus":"adjusted","advice":"除夕六都多改為白天加強清運，夜間停止收運。"},
+  {"date":"2027-02-06","name":"春節（初一）","isHoliday":true,"collectionStatus":"suspended","advice":"春節初一至初三六都停收一般垃圾與資源回收。"},
+  {"date":"2027-02-07","name":"春節（初二）","isHoliday":true,"collectionStatus":"suspended","advice":"春節初二六都停收一般垃圾與資源回收。"},
+  {"date":"2027-02-08","name":"春節（初三）","isHoliday":true,"collectionStatus":"suspended","advice":"春節初三六都停收一般垃圾與資源回收。"},
+  {"date":"2027-02-09","name":"春節（初四）","isHoliday":true,"collectionStatus":"adjusted","advice":"初四起各縣市陸續恢復一般垃圾收運。"}
+]
