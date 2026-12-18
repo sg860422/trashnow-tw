@@ -4,39 +4,43 @@ import SwiftUI
 /// 1) Stop name + transparent data trust badge (Live GPS vs Schedule)
 /// 2) Hero countdown + suggested departure time
 /// 3) Today's exact recycling classification card (+ tap for offline item lookup)
-/// 4) One-tap Dynamic Island & Local Reminder buttons
-/// 5) Expanded: full weekly schedule + nearby alternative stops
+/// 4) 1-tap quick-switcher for the 5 nearest upcoming stops
+/// 5) Dynamic Island & Local Reminder buttons
+/// 6) Expanded: full weekly schedule
 struct StopSummarySheetContent: View {
     @Bindable var viewModel: AppViewModel
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 14) {
                 if let stop = viewModel.selectedStop, let info = viewModel.selectedArrivalInfo {
                     headerRow(stop: stop)
                     countdownHero(stop: stop, info: info)
                     recyclingHighlightCard(info: info)
+
+                    if !viewModel.nearbyUpcomingStops.isEmpty {
+                        nearbyFiveQuickSwitcher
+                    }
+
                     quickActionRow(stop: stop)
 
                     Divider()
-                        .padding(.vertical, 4)
+                        .padding(.vertical, 2)
 
                     weeklyScheduleSection(stop: stop)
-
-                    if !viewModel.nearbyAlternativeStops.isEmpty {
-                        nearbyAlternativesSection
-                    }
                 } else {
-                    ContentUnavailableView(
-                        "尚未選擇清運點",
-                        systemImage: "map",
-                        description: Text("點擊地圖上的標記或搜尋地址以查看垃圾車時間與今日回收分類。")
-                    )
-                    .padding(.top, 24)
+                    VStack(spacing: 12) {
+                        ProgressView()
+                        Text("正在自動尋找您附近最近 5 個未過站清運點…")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 36)
                 }
             }
-            .padding(.horizontal, 20)
-            .padding(.top, 18)
+            .padding(.horizontal, 18)
+            .padding(.top, 16)
             .padding(.bottom, 32)
         }
         .scrollIndicators(.hidden)
@@ -100,7 +104,7 @@ struct StopSummarySheetContent: View {
     @ViewBuilder
     private func countdownHero(stop: TrashStop, info: NextArrivalInfo) -> some View {
         HStack(alignment: .lastTextBaseline) {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 3) {
                 Text(info.isToday ? "下一班垃圾車" : (info.isPassedToday ? "今日已過站・下次收運" : "今日停收・下次收運"))
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.secondary)
@@ -138,7 +142,7 @@ struct StopSummarySheetContent: View {
         }
     }
 
-    // MARK: - 3. Today's Recycling Classification Card (Core Requirement #6)
+    // MARK: - 3. Today's Recycling Classification Card
 
     @ViewBuilder
     private func recyclingHighlightCard(info: NextArrivalInfo) -> some View {
@@ -148,12 +152,12 @@ struct StopSummarySheetContent: View {
         Button {
             viewModel.isRecycleGuidePresented = true
         } label: {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 9) {
                 HStack(spacing: 10) {
                     Image(systemName: displaySummary.tone.sfSymbol)
                         .font(.title3.weight(.semibold))
                         .foregroundStyle(displaySummary.tone.primaryColor)
-                        .frame(width: 38, height: 38)
+                        .frame(width: 36, height: 36)
                         .background(displaySummary.tone.primaryColor.opacity(0.15), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
 
                     VStack(alignment: .leading, spacing: 2) {
@@ -188,7 +192,6 @@ struct StopSummarySheetContent: View {
                         .foregroundStyle(.secondary)
                 }
 
-                // Clear status tags for General Trash & Food Waste
                 HStack(spacing: 8) {
                     statusChip(title: "一般垃圾", active: displaySummary.hasGeneralTrash, color: CollectionTone.generalOnly.primaryColor)
                     statusChip(title: "廚餘", active: displaySummary.hasFoodWaste, color: .brown)
@@ -219,7 +222,54 @@ struct StopSummarySheetContent: View {
         .background(Color(.systemBackground).opacity(0.75), in: Capsule())
     }
 
-    // MARK: - 4. Quick Actions (Dynamic Island + Local Reminder)
+    // MARK: - 4. 1-Tap Quick-Switcher for 5 Nearest Upcoming Stops
+
+    @ViewBuilder
+    private var nearbyFiveQuickSwitcher: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(viewModel.hasUpcomingToday ? "附近未過站・最近 5 點" : "附近最近 5 點（下次收運）")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+            }
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(viewModel.nearbyUpcomingStops) { item in
+                        let isSelected = viewModel.selectedStop?.id == item.stop.id
+                        Button {
+                            Task { await viewModel.selectStop(item.stop, centerMap: true) }
+                        } label: {
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack(spacing: 5) {
+                                    Text(item.stop.arrivalTime)
+                                        .font(.subheadline.weight(.bold).monospacedDigit())
+                                    Text(formatMeters(item.distanceMeters))
+                                        .font(.caption2.weight(.medium))
+                                        .opacity(0.8)
+                                }
+                                Text(item.stop.name)
+                                    .font(.caption2)
+                                    .lineLimit(1)
+                                    .frame(maxWidth: 112, alignment: .leading)
+                            }
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 8)
+                            .background(
+                                isSelected ? Color.accentColor : Color(.secondarySystemBackground),
+                                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            )
+                            .foregroundStyle(isSelected ? .white : .primary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - 5. Quick Actions (Dynamic Island + Local Reminder)
 
     @ViewBuilder
     private func quickActionRow(stop: TrashStop) -> some View {
@@ -259,7 +309,7 @@ struct StopSummarySheetContent: View {
         }
     }
 
-    // MARK: - 5. Expanded Weekly Schedule & Nearby Stops
+    // MARK: - 6. Expanded Weekly Schedule
 
     @ViewBuilder
     private func weeklyScheduleSection(stop: TrashStop) -> some View {
@@ -303,36 +353,10 @@ struct StopSummarySheetContent: View {
         }
     }
 
-    @ViewBuilder
-    private var nearbyAlternativesSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("附近替代清運點")
-                .font(.headline)
-                .padding(.top, 6)
-
-            ForEach(viewModel.nearbyAlternativeStops, id: \.stop.id) { item in
-                Button {
-                    Task { await viewModel.selectStop(item.stop, centerMap: true) }
-                } label: {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(item.stop.name)
-                                .font(.subheadline.weight(.medium))
-                                .foregroundStyle(.primary)
-                            Text("表定 \(item.stop.arrivalTime) · 約 \(Int(item.meters)) 公尺")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Image(systemName: "chevron.right")
-                            .font(.caption)
-                            .foregroundStyle(.tertiary)
-                    }
-                    .padding(12)
-                    .background(Color(.secondarySystemBackground).opacity(0.6), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                }
-                .buttonStyle(.plain)
-            }
+    private func formatMeters(_ meters: Double) -> String {
+        if meters < 1000 {
+            return "\(Int(meters))m"
         }
+        return String(format: "%.1fkm", meters / 1000.0)
     }
 }

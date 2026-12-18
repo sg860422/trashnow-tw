@@ -6,6 +6,7 @@ import {
   computeWeeklySchedule,
   distanceMeters,
   estimateWalkingMinutes,
+  findNearestUpcomingStops,
   formatCountdown,
   formatHHmm,
   nearestCityCode,
@@ -30,6 +31,8 @@ const BUCKET_META = {
 const state = {
   city: localStorage.getItem(STORAGE.city) || "taipei",
   stops: [],
+  nearbyFive: [],
+  hasUpcomingToday: true,
   selectedStop: null,
   favorites: new Set(JSON.parse(localStorage.getItem(STORAGE.favs) || "[]")),
   bufferMinutes: Number(localStorage.getItem(STORAGE.buffer) ?? 3),
@@ -100,16 +103,23 @@ async function loadCity(cityCode, centerToStop = true) {
   const stops = (await fetchJsonSafe(`./stops/${cityCode}.json`, [])) || [];
   state.stops = stops;
 
-  const savedId = localStorage.getItem(STORAGE.selectedStop);
-  let chosen =
-    stops.find((s) => s.id === savedId) ||
-    stops.find((s) => state.favorites.has(s.id)) ||
-    (state.userCoord ? findNearestStop(state.userCoord.lat, state.userCoord.lng, stops) : stops[0]);
+  const refLat = state.userCoord?.lat ?? CITIES[cityCode].lat;
+  const refLng = state.userCoord?.lng ?? CITIES[cityCode].lng;
+  const res = findNearestUpcomingStops(stops, refLat, refLng, 5, new Date(), state.holidays, state.liveAlerts);
+  state.nearbyFive = res.stops;
+  state.hasUpcomingToday = res.hasUpcomingToday;
 
-  state.selectedStop = chosen || null;
+  const chosen = res.stops[0]?.stop || stops[0] || null;
+  state.selectedStop = chosen;
 
   if (chosen && centerToStop) {
-    map.setView([chosen.la, chosen.lo], 16, { animate: true });
+    const pts = res.stops.map((x) => [x.stop.la, x.stop.lo]);
+    if (state.userCoord) pts.push([state.userCoord.lat, state.userCoord.lng]);
+    if (pts.length > 1) {
+      map.fitBounds(pts, { paddingTopLeft: [36, 90], paddingBottomRight: [36, 360], maxZoom: 16 });
+    } else {
+      map.setView([chosen.la, chosen.lo], 16, { animate: true });
+    }
   } else if (centerToStop) {
     map.setView([CITIES[cityCode].lat, CITIES[cityCode].lng], 14);
   }
@@ -133,42 +143,24 @@ function findNearestStop(lat, lng, list = state.stops) {
   return best;
 }
 
-/** Viewport-culled marker rendering: keeps 26,500+ New Taipei stops smooth at 60fps on iPhone. */
+/** Strictly renders ONLY the 5 nearest upcoming stops (+ selectedStop if searched) for ultra-smooth 60fps. */
 function renderVisibleStops() {
   stopLayer.clearLayers();
-  if (!state.stops.length) return;
-
-  const bounds = map.getBounds().pad(0.15);
-  const center = map.getCenter();
-
-  const inView = [];
-  for (const s of state.stops) {
-    if (
-      s.id === state.selectedStop?.id ||
-      state.favorites.has(s.id) ||
-      bounds.contains([s.la, s.lo])
-    ) {
-      const dist = distanceMeters(center.lat, center.lng, s.la, s.lo);
-      inView.push({ stop: s, dist });
-    }
+  const displayList = state.nearbyFive.map((x) => x.stop);
+  if (state.selectedStop && !displayList.some((s) => s.id === state.selectedStop.id)) {
+    displayList.unshift(state.selectedStop);
   }
 
-  inView.sort((a, b) => a.dist - b.dist);
-  const limited = inView.slice(0, 90);
-  if (state.selectedStop && !limited.some((x) => x.stop.id === state.selectedStop.id)) {
-    limited.unshift({ stop: state.selectedStop, dist: 0 });
-  }
-
-  for (const { stop } of limited) {
+  for (const stop of displayList) {
     const isSel = state.selectedStop?.id === stop.id;
     const isFav = state.favorites.has(stop.id);
-    const cls = `stop-pin${isSel ? " selected" : ""}${!isSel && isFav ? " fav" : ""}`;
-    const symbol = isFav ? "★" : "🗑";
+    const bg = isSel ? "#1A9E61" : isFav ? "#FF9500" : "#FFFFFF";
+    const fg = isSel || isFav ? "#FFFFFF" : "#111214";
     const icon = L.divIcon({
       className: "",
-      html: `<div class="${cls}">${symbol}</div>`,
-      iconSize: isSel ? [34, 34] : [24, 24],
-      iconAnchor: isSel ? [17, 17] : [12, 12],
+      html: `<div style="background:${bg};color:${fg};border:2px solid ${isSel ? "#FFF" : "#1A9E61"};padding:3px 8px;border-radius:999px;font-size:12px;font-weight:700;white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,0.22);font-variant-numeric:tabular-nums;">${isFav ? "★ " : ""}${escapeHtml(stop.a)}</div>`,
+      iconSize: [58, 26],
+      iconAnchor: [29, 13],
     });
     const marker = L.marker([stop.la, stop.lo], { icon, zIndexOffset: isSel ? 900 : isFav ? 500 : 100 });
     marker.on("click", () => selectStop(stop, true));
@@ -634,9 +626,9 @@ function renderSettingsModal() {
 }
 
 // Single-shot GPS locate (battery-safe)
-function locateUserOnce() {
+function locateUserOnce(silent = false) {
   if (!navigator.geolocation) {
-    alert("此瀏覽器不支援定位功能，請手動選擇縣市或搜尋地址。");
+    if (!silent) alert("此瀏覽器不支援定位功能，請手動選擇縣市或搜尋地址。");
     return;
   }
   const btn = document.getElementById("locateBtn");
@@ -658,17 +650,13 @@ function locateUserOnce() {
       }).addTo(map);
 
       const nearestCity = nearestCityCode(lat, lng);
-      if (nearestCity !== state.city) {
-        await loadCity(nearestCity, false);
-      }
-      const nearest = findNearestStop(lat, lng);
-      if (nearest) {
-        selectStop(nearest, true);
-      }
+      await loadCity(nearestCity, true);
     },
-    () => {
+    (err) => {
       btn.textContent = "◎";
-      alert("無法取得定位，請確認 Safari 定位權限已開啟，或直接搜尋路名。");
+      if (!silent) {
+        alert("無法取得定位，請確認 Safari 定位權限已開啟，或直接搜尋路名。");
+      }
     },
     { enableHighAccuracy: false, timeout: 8000, maximumAge: 60000 }
   );
@@ -704,7 +692,7 @@ async function refreshLiveTrucks(force = false) {
 
 // Event bindings
 citySelect.addEventListener("change", (e) => loadCity(e.target.value, true));
-document.getElementById("locateBtn").addEventListener("click", locateUserOnce);
+document.getElementById("locateBtn").addEventListener("click", () => locateUserOnce(false));
 document.getElementById("openSearchBtn").addEventListener("click", () => {
   document.getElementById("stopSearchInput").value = "";
   renderSearchModal();
@@ -750,6 +738,8 @@ async function bootstrap() {
   state.liveAlerts = alertsPayload?.alerts || [];
 
   await loadCity(state.city, true);
+  // Auto-locate on launch without requiring manual tap!
+  locateUserOnce(true);
 
   // Foreground-only lightweight refresh every 30s (0% battery when tab hidden)
   setInterval(() => {

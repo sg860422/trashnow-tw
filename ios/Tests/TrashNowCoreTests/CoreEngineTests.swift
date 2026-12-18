@@ -173,4 +173,59 @@ struct CoreEngineTests {
         #expect(decoded[0].supportsLiveGPS)
         #expect(decoded[0].garbageDays == .standardFiveDay)
     }
+
+    // MARK: - 5 Nearest Upcoming Stops Filter Tests
+
+    @Test("Returns at most 5 nearest upcoming stops and excludes already passed times")
+    func nearestUpcomingStopsExcludesPassedAndCapsAtFive() {
+        let stops: [TrashStop] = [
+            // Closest stop, but 16:00 already passed at 18:00
+            TrashStop(id: "passed-closest", city: .taipei, district: "大安區", village: "", name: "已過站", latitude: 25.0414, longitude: 121.5519, lineId: "L0", arrivalTime: "16:00"),
+            // 6 upcoming stops at increasing distances
+            TrashStop(id: "up-1", city: .taipei, district: "大安區", village: "", name: "站1", latitude: 25.0415, longitude: 121.5520, lineId: "L1", arrivalTime: "19:00"),
+            TrashStop(id: "up-2", city: .taipei, district: "大安區", village: "", name: "站2", latitude: 25.0420, longitude: 121.5525, lineId: "L2", arrivalTime: "19:15"),
+            TrashStop(id: "up-3", city: .taipei, district: "大安區", village: "", name: "站3", latitude: 25.0430, longitude: 121.5530, lineId: "L3", arrivalTime: "19:30"),
+            TrashStop(id: "up-4", city: .taipei, district: "大安區", village: "", name: "站4", latitude: 25.0440, longitude: 121.5540, lineId: "L4", arrivalTime: "19:45"),
+            TrashStop(id: "up-5", city: .taipei, district: "大安區", village: "", name: "站5", latitude: 25.0450, longitude: 121.5550, lineId: "L5", arrivalTime: "20:00"),
+            TrashStop(id: "up-6", city: .taipei, district: "大安區", village: "", name: "站6太遠", latitude: 25.0800, longitude: 121.5900, lineId: "L6", arrivalTime: "20:15")
+        ]
+
+        // Friday 18:00
+        let result = ScheduleCalculator.nearestUpcomingStops(
+            from: stops,
+            nearLatitude: 25.0414,
+            nearLongitude: 121.5519,
+            limit: 5,
+            now: makeTaipeiDate(2026, 12, 18, 18, 0)
+        )
+
+        #expect(result.hasUpcomingToday)
+        #expect(result.stops.count == 5)
+        #expect(!result.stops.contains(where: { $0.stop.id == "passed-closest" }))
+        #expect(!result.stops.contains(where: { $0.stop.id == "up-6" }))
+        #expect(result.stops.first?.stop.id == "up-1")
+    }
+
+    @Test("Rest day gracefully falls back to nearest 5 stops for next collection day")
+    func restDayFallsBackToFiveNearestStops() {
+        let stops = (1...7).map { i in
+            TrashStop(
+                id: "s-\(i)", city: .taipei, district: "大安區", village: "", name: "站\(i)",
+                latitude: 25.0414 + Double(i) * 0.001, longitude: 121.5519,
+                lineId: "L\(i)", arrivalTime: "19:30"
+            )
+        }
+        // Wednesday 18:00 (Taipei rest day)
+        let result = ScheduleCalculator.nearestUpcomingStops(
+            from: stops,
+            nearLatitude: 25.0414,
+            nearLongitude: 121.5519,
+            limit: 5,
+            now: makeTaipeiDate(2026, 12, 16, 18, 0)
+        )
+
+        #expect(!result.hasUpcomingToday)
+        #expect(result.stops.count == 5)
+        #expect(result.stops.first?.stop.id == "s-1")
+    }
 }

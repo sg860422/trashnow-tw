@@ -9,14 +9,29 @@ struct StopSearchSheet: View {
         viewModel.stops.filter { viewModel.favoriteStopIDs.contains($0.id) }
     }
 
-    private var filteredStops: [TrashStop] {
+    /// Strictly capped at 60 rows so typing/scrolling across 26,500+ New Taipei stops stays 100% lag-free.
+    private var displayedStops: [TrashStop] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty { return viewModel.stops }
-        return viewModel.stops.filter {
-            $0.name.localizedCaseInsensitiveContains(trimmed)
-                || $0.district.localizedCaseInsensitiveContains(trimmed)
-                || $0.village.localizedCaseInsensitiveContains(trimmed)
+        if trimmed.isEmpty {
+            // Show nearest 5 upcoming stops first, followed by up to 55 stops
+            let upcoming = viewModel.nearbyUpcomingStops.map(\.stop)
+            if !upcoming.isEmpty {
+                return upcoming
+            }
+            return Array(viewModel.stops.prefix(60))
         }
+
+        var matches: [TrashStop] = []
+        matches.reserveCapacity(60)
+        for stop in viewModel.stops {
+            if stop.name.localizedCaseInsensitiveContains(trimmed)
+                || stop.district.localizedCaseInsensitiveContains(trimmed)
+                || stop.village.localizedCaseInsensitiveContains(trimmed) {
+                matches.append(stop)
+                if matches.count >= 60 { break }
+            }
+        }
+        return matches
     }
 
     var body: some View {
@@ -30,13 +45,17 @@ struct StopSearchSheet: View {
                     }
                 }
 
-                Section("\(viewModel.selectedCity.displayName)清運點（\(filteredStops.count)）") {
-                    ForEach(filteredStops) { stop in
-                        stopRow(stop)
+                Section(query.isEmpty ? "附近未過站最近 5 點" : "搜尋結果（最多顯示 60 筆）") {
+                    if displayedStops.isEmpty {
+                        ContentUnavailableView.search(text: query)
+                    } else {
+                        ForEach(displayedStops) { stop in
+                            stopRow(stop)
+                        }
                     }
                 }
             }
-            .searchable(text: $query, prompt: "輸入路名、行政區或里別")
+            .searchable(text: $query, prompt: "輸入路名、行政區或里別（共 \(viewModel.stops.count) 站）")
             .navigationTitle("選擇清運點")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

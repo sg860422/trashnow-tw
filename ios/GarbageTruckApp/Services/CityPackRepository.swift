@@ -1,12 +1,12 @@
 import Foundation
 
-/// On-demand per-city pack loader with local file cache and bundled offline seed fallback.
-/// Downloads only the active municipality (200–600 KB) to keep storage and cellular usage minimal.
+/// High-performance, off-main-thread per-city pack loader with in-memory cache,
+/// on-disk cache, and instant bundled seed fallback.
 actor CityPackRepository {
     static let shared = CityPackRepository()
 
-    private let decoder = JSONDecoder()
     private let fileManager = FileManager.default
+    private var memoryCache: [CityCode: [TrashStop]] = [:]
 
     private var cacheDirectory: URL {
         let dir = fileManager.urls(for: .cachesDirectory, in: .userDomainMask)[0]
@@ -17,42 +17,53 @@ actor CityPackRepository {
         return dir
     }
 
+    /// Loads stops for `city` strictly off the main thread.
+    /// Returns immediately from memory/disk cache when available, refreshing remote CDN quietly in background.
     func loadStops(for city: CityCode) async -> [TrashStop] {
-        // 1. Try cached city pack on disk
-        let cachedURL = cacheDirectory.appendingPathComponent("\(city.rawValue).json")
-        if let data = try? Data(contentsOf: cachedURL),
-           let stops = try? decoder.decode([TrashStop].self, from: data),
-           !stops.isEmpty {
-            // Refresh silently in background if remote CDN is configured
-            Task.detached(priority: .utility) { [weak self] in
-                await self?.refreshRemoteStopsIfNeeded(for: city)
-            }
-            return stops
+        if let cached = memoryCache[city], !cached.isEmpty {
+            return cached
         }
 
-        // 2. Try remote CDN if configured
+        let cachedURL = cacheDirectory.appendingPathComponent("\(city.rawValue).json")
+        if let diskStops = await decodeFromDiskOffMain(url: cachedURL), !diskStops.isEmpty {
+            memoryCache[city] = diskStops
+            Task.detached(priority: .utility) { [weak self] in
+                await self?.refreshRemoteStops(for: city)
+            }
+            return diskStops
+        }
+
+        // First-ever launch for this city: try remote CDN with a short timeout so we get full stops quickly
         if let remoteStops = await fetchRemoteStops(for: city), !remoteStops.isEmpty {
+            memoryCache[city] = remoteStops
             return remoteStops
         }
 
-        // 3. Always succeed offline using bundled 6-city seed JSON
+        let seedStops = loadBundledJSON(named: city.rawValue, as: [TrashStop].self) ?? []
+        memoryCache[city] = seedStops
+        return seedStops
+    }
+
+    /// Fast seed-only fallback so the UI can paint instantly while a large remote city pack is downloading.
+    func loadSeedStops(for city: CityCode) -> [TrashStop] {
+        if let cached = memoryCache[city], !cached.isEmpty {
+            return cached
+        }
         return loadBundledJSON(named: city.rawValue, as: [TrashStop].self) ?? []
     }
 
     func loadHolidays() async -> [HolidayRecord] {
-        if let base = AppConfig.staticBaseURL {
-            let url = base.appendingPathComponent("holidays.json")
-            if let (data, resp) = try? await URLSession.shared.data(from: url),
-               (resp as? HTTPURLResponse)?.statusCode == 200,
-               let parsed = try? decoder.decode([HolidayRecord].self, from: data),
-               !parsed.isEmpty {
-                AppGroupStore.shared.saveCachedHolidays(parsed)
-                return parsed
+        let cached = AppGroupStore.shared.loadCachedHolidays()
+        if !cached.isEmpty {
+            Task.detached(priority: .utility) { [weak self] in
+                await self?.refreshRemoteHolidays()
             }
+            return cached
         }
 
-        let cached = AppGroupStore.shared.loadCachedHolidays()
-        if !cached.isEmpty { return cached }
+        if let remote = await fetchRemoteHolidays(), !remote.isEmpty {
+            return remote
+        }
 
         let bundled = loadBundledJSON(named: "holidays", as: [HolidayRecord].self) ?? []
         if !bundled.isEmpty {
@@ -64,7 +75,7 @@ actor CityPackRepository {
     func loadRecycleItems() async -> [RecycleItem] {
         let cachedURL = cacheDirectory.appendingPathComponent("recycle_items.json")
         if let data = try? Data(contentsOf: cachedURL),
-           let items = try? decoder.decode([RecycleItem].self, from: data),
+           let items = try? JSONDecoder().decode([RecycleItem].self, from: data),
            !items.isEmpty {
             return items
         }
@@ -73,7 +84,7 @@ actor CityPackRepository {
             let url = base.appendingPathComponent("recycle_items.json")
             if let (data, resp) = try? await URLSession.shared.data(from: url),
                (resp as? HTTPURLResponse)?.statusCode == 200,
-               let items = try? decoder.decode([RecycleItem].self, from: data),
+               let items = try? JSONDecoder().decode([RecycleItem].self, from: data),
                !items.isEmpty {
                 try? data.write(to: cachedURL, options: .atomic)
                 return items
@@ -85,27 +96,57 @@ actor CityPackRepository {
 
     // MARK: - Private Helpers
 
-    private func refreshRemoteStopsIfNeeded(for city: CityCode) async {
-        _ = await fetchRemoteStops(for: city)
+    private func decodeFromDiskOffMain(url: URL) async -> [TrashStop]? {
+        guard fileManager.fileExists(atPath: url.path) else { return nil }
+        return await Task.detached(priority: .userInitiated) {
+            guard let data = try? Data(contentsOf: url) else { return nil }
+            return try? JSONDecoder().decode([TrashStop].self, from: data)
+        }.value
+    }
+
+    private func refreshRemoteStops(for city: CityCode) async {
+        if let stops = await fetchRemoteStops(for: city), !stops.isEmpty {
+            memoryCache[city] = stops
+        }
     }
 
     private func fetchRemoteStops(for city: CityCode) async -> [TrashStop]? {
         guard let base = AppConfig.staticBaseURL else { return nil }
         let url = base.appendingPathComponent("stops/\(city.rawValue).json")
         do {
-            var request = URLRequest(url: url, timeoutInterval: 15)
-            request.cachePolicy = .reloadIgnoringLocalCacheData
+            var request = URLRequest(url: url, timeoutInterval: 12)
+            request.cachePolicy = .returnCacheDataElseLoad
             let (data, response) = try await URLSession.shared.data(for: request)
             guard (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
-            let stops = try decoder.decode([TrashStop].self, from: data)
-            if !stops.isEmpty {
+            let stops = await Task.detached(priority: .userInitiated) {
+                try? JSONDecoder().decode([TrashStop].self, from: data)
+            }.value
+            if let stops, !stops.isEmpty {
                 let cachedURL = cacheDirectory.appendingPathComponent("\(city.rawValue).json")
                 try? data.write(to: cachedURL, options: .atomic)
+                return stops
             }
-            return stops
+            return nil
         } catch {
             return nil
         }
+    }
+
+    private func refreshRemoteHolidays() async {
+        _ = await fetchRemoteHolidays()
+    }
+
+    private func fetchRemoteHolidays() async -> [HolidayRecord]? {
+        guard let base = AppConfig.staticBaseURL else { return nil }
+        let url = base.appendingPathComponent("holidays.json")
+        if let (data, resp) = try? await URLSession.shared.data(from: url),
+           (resp as? HTTPURLResponse)?.statusCode == 200,
+           let parsed = try? JSONDecoder().decode([HolidayRecord].self, from: data),
+           !parsed.isEmpty {
+            AppGroupStore.shared.saveCachedHolidays(parsed)
+            return parsed
+        }
+        return nil
     }
 
     private func loadBundledJSON<T: Decodable>(named name: String, as type: T.Type) -> T? {
@@ -114,6 +155,6 @@ actor CityPackRepository {
         guard let fileURL = url, let data = try? Data(contentsOf: fileURL) else {
             return nil
         }
-        return try? decoder.decode(T.self, from: data)
+        return try? JSONDecoder().decode(T.self, from: data)
     }
 }

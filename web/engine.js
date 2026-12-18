@@ -454,3 +454,51 @@ export function nearestCityCode(lat, lng) {
   }
   return best;
 }
+
+/** Fast selector returning up to 5 nearest stops whose scheduled arrival today hasn't passed yet. */
+export function findNearestUpcomingStops(allStops, lat, lng, limit = 5, now = new Date(), holidays = [], liveAlerts = []) {
+  if (!allStops?.length) return { stops: [], hasUpcomingToday: false };
+
+  const tp = taipeiParts(now);
+  const cutoffMins = tp.hour * 60 + tp.minute - 2;
+  const city = allStops[0].c;
+  const banner = resolveSpecialBanner(city, now, holidays, liveAlerts);
+  const suspended = banner?.severity === "suspended";
+  const cosLat = Math.cos((lat * Math.PI) / 180);
+
+  const upcoming = [];
+  if (!suspended) {
+    for (const s of allStops) {
+      const [h, m] = (s.a || "").split(":").map(Number);
+      if (!Number.isFinite(h) || !Number.isFinite(m)) continue;
+      const mins = h * 60 + m;
+      if (mins < cutoffMins) continue;
+      const gd = s.gd ?? 59;
+      const rd = s.rd ?? 59;
+      if (!(gd & tp.mask) && !(rd & tp.mask)) continue;
+      const dLat = s.la - lat;
+      const dLon = (s.lo - lng) * cosLat;
+      upcoming.push({ stop: s, approxSq: dLat * dLat + dLon * dLon, mins });
+    }
+  }
+
+  const source = upcoming.length
+    ? upcoming
+    : allStops.map((s) => {
+        const dLat = s.la - lat;
+        const dLon = (s.lo - lng) * cosLat;
+        return { stop: s, approxSq: dLat * dLat + dLon * dLon, mins: 0 };
+      });
+
+  source.sort((a, b) => a.approxSq - b.approxSq);
+  const top = source
+    .slice(0, Math.max(limit * 3, 15))
+    .map((x) => ({
+      stop: x.stop,
+      meters: distanceMeters(lat, lng, x.stop.la, x.stop.lo),
+    }))
+    .sort((a, b) => a.meters - b.meters)
+    .slice(0, limit);
+
+  return { stops: top, hasUpcomingToday: upcoming.length > 0 };
+}

@@ -18,6 +18,8 @@ public struct TrashStop: Codable, Identifiable, Hashable, Sendable {
     public let recycleDays: WeekdayMask
     public let foodWasteDays: WeekdayMask
     public let supportsLiveGPS: Bool
+    /// Precomputed arrival time in minutes since 00:00 (or -1 if invalid) for O(1) filtering across 26k+ stops.
+    public let arrivalTotalMinutes: Int
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -66,6 +68,7 @@ public struct TrashStop: Codable, Identifiable, Hashable, Sendable {
         self.recycleDays = recycleDays
         self.foodWasteDays = foodWasteDays
         self.supportsLiveGPS = supportsLiveGPS
+        self.arrivalTotalMinutes = Self.parseTotalMinutes(arrivalTime)
     }
 
     public init(from decoder: Decoder) throws {
@@ -84,16 +87,22 @@ public struct TrashStop: Codable, Identifiable, Hashable, Sendable {
         recycleDays = try c.decodeIfPresent(WeekdayMask.self, forKey: .recycleDays) ?? .standardFiveDay
         foodWasteDays = try c.decodeIfPresent(WeekdayMask.self, forKey: .foodWasteDays) ?? .standardFiveDay
         supportsLiveGPS = try c.decodeIfPresent(Bool.self, forKey: .supportsLiveGPS) ?? city.supportsLiveGPS
+        arrivalTotalMinutes = Self.parseTotalMinutes(arrivalTime)
     }
 
-    public var arrivalHourMinute: (hour: Int, minute: Int)? {
-        let parts = arrivalTime.split(separator: ":")
+    private static func parseTotalMinutes(_ text: String) -> Int {
+        let parts = text.split(separator: ":")
         guard parts.count == 2,
               let h = Int(parts[0]), (0...23).contains(h),
               let m = Int(parts[1]), (0...59).contains(m) else {
-            return nil
+            return -1
         }
-        return (h, m)
+        return h * 60 + m
+    }
+
+    public var arrivalHourMinute: (hour: Int, minute: Int)? {
+        guard arrivalTotalMinutes >= 0 else { return nil }
+        return (arrivalTotalMinutes / 60, arrivalTotalMinutes % 60)
     }
 
     public var locationSubtitle: String {

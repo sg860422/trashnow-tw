@@ -3,16 +3,19 @@ import Foundation
 import MapKit
 
 /// Battery-first location service:
-/// NEVER runs continuous background GPS updates (`startUpdatingLocation`).
-/// Uses single-shot `requestLocation()` only when the user opens the app or taps "locate me".
+/// - Automatically requests permission AND awaits authorization on launch (no manual second tap needed!).
+/// - NEVER runs continuous background GPS (`startUpdatingLocation`).
+/// - Uses single-shot `requestLocation()` with a clean timeout so UI never hangs indoors.
 @MainActor
 @Observable
 final class LocationService: NSObject, CLLocationManagerDelegate {
     private let manager = CLLocationManager()
-    private var continuation: CheckedContinuation<CLLocationCoordinate2D?, Never>?
+    private var locationContinuation: CheckedContinuation<CLLocationCoordinate2D?, Never>?
+    private var authContinuation: CheckedContinuation<CLAuthorizationStatus, Never>?
 
     var authorizationStatus: CLAuthorizationStatus
     var lastCoordinate: CLLocationCoordinate2D?
+    var isLocating: Bool = false
 
     override init() {
         self.authorizationStatus = manager.authorizationStatus
@@ -21,33 +24,64 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
         manager.desiredAccuracy = kCLLocationAccuracyHundredMeters
     }
 
-    func requestSingleLocation() async -> CLLocationCoordinate2D? {
-        switch manager.authorizationStatus {
-        case .notDetermined:
-            manager.requestWhenInUseAuthorization()
-            return nil
-        case .denied, .restricted:
-            return nil
-        case .authorizedWhenInUse, .authorizedAlways:
-            break
-        @unknown default:
+    /// Automatically requests When-In-Use permission if undetermined, waits for the user's response,
+    /// and immediately performs a single-shot GPS fix (battery-safe, 0% background drain).
+    func requestSingleLocation(timeoutSeconds: Double = 6.0) async -> CLLocationCoordinate2D? {
+        var status = manager.authorizationStatus
+
+        if status == .notDetermined {
+            status = await withCheckedContinuation { cont in
+                self.authContinuation = cont
+                self.manager.requestWhenInUseAuthorization()
+            }
+        }
+
+        guard status == .authorizedWhenInUse || status == .authorizedAlways else {
             return nil
         }
 
+        // Reuse fresh location (< 2 min) instantaneously for zero-latency launch
         if let existing = manager.location,
            abs(existing.timestamp.timeIntervalSinceNow) < 120 {
             lastCoordinate = existing.coordinate
             return existing.coordinate
         }
 
+        // Prevent overlapping requestLocation calls
+        if locationContinuation != nil {
+            return lastCoordinate
+        }
+
+        isLocating = true
+        defer { isLocating = false }
+
         return await withCheckedContinuation { cont in
-            self.continuation = cont
-            manager.requestLocation()
+            self.locationContinuation = cont
+            self.manager.requestLocation()
+
+            // Timeout safeguard so weak indoor GPS never stalls startup
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(timeoutSeconds))
+                guard let self, let pending = self.locationContinuation else { return }
+                self.locationContinuation = nil
+                pending.resume(returning: self.lastCoordinate ?? self.manager.location?.coordinate)
+            }
         }
     }
 
-    /// Computes walking minutes via MKDirections once and caches it locally in AppGroupStore
-    /// to prevent repetitive network calls and battery drain.
+    /// Fast heuristic walking time first, refined lazily by MKDirections and cached per stop.
+    func cachedOrHeuristicWalkingMinutes(to stop: TrashStop) -> Int {
+        if let cached = AppGroupStore.shared.cachedWalkingMinutes(for: stop.id) {
+            return cached
+        }
+        guard let origin = lastCoordinate else { return 3 }
+        let meters = ScheduleCalculator.distanceMeters(
+            lat1: origin.latitude, lon1: origin.longitude,
+            lat2: stop.latitude, lon2: stop.longitude
+        )
+        return ScheduleCalculator.estimatedWalkingMinutes(distanceMeters: meters)
+    }
+
     func walkingMinutes(to stop: TrashStop) async -> Int {
         if let cached = AppGroupStore.shared.cachedWalkingMinutes(for: stop.id) {
             return cached
@@ -63,7 +97,6 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
         )
         let heuristic = ScheduleCalculator.estimatedWalkingMinutes(distanceMeters: straightMeters)
 
-        // Skip MKDirections for very distant stops (> 3 km) to save battery & quota
         guard straightMeters <= 3000 else {
             return heuristic
         }
@@ -90,6 +123,10 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
         let status = manager.authorizationStatus
         Task { @MainActor in
             self.authorizationStatus = status
+            if status != .notDetermined, let cont = self.authContinuation {
+                self.authContinuation = nil
+                cont.resume(returning: status)
+            }
         }
     }
 
@@ -99,15 +136,19 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
             if let coord {
                 self.lastCoordinate = coord
             }
-            self.continuation?.resume(returning: coord)
-            self.continuation = nil
+            if let cont = self.locationContinuation {
+                self.locationContinuation = nil
+                cont.resume(returning: coord)
+            }
         }
     }
 
     nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
         Task { @MainActor in
-            self.continuation?.resume(returning: self.lastCoordinate)
-            self.continuation = nil
+            if let cont = self.locationContinuation {
+                self.locationContinuation = nil
+                cont.resume(returning: self.lastCoordinate ?? self.manager.location?.coordinate)
+            }
         }
     }
 }

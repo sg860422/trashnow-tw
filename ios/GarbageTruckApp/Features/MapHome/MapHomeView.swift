@@ -3,49 +3,71 @@ import SwiftUI
 
 struct MapHomeView: View {
     @Bindable var viewModel: AppViewModel
-    @State private var selectedDetent: PresentationDetent = .fraction(0.46)
+    @State private var selectedDetent: PresentationDetent = .fraction(0.48)
 
     var body: some View {
         ZStack(alignment: .top) {
-            // 1. Full-screen native Apple MapKit (zero Google Maps SDK bloat)
+            // 1. Full-screen native Apple MapKit — strictly renders at most 5 nearest upcoming stops!
             Map(position: $viewModel.cameraPosition) {
-                ForEach(viewModel.stops) { stop in
+                UserAnnotation()
+
+                ForEach(Array(viewModel.visibleMapStops.enumerated()), id: \.element.id) { index, stop in
                     let isSelected = viewModel.selectedStop?.id == stop.id
                     let isFavorite = viewModel.favoriteStopIDs.contains(stop.id)
 
-                    Annotation(stop.name, coordinate: CLLocationCoordinate2D(latitude: stop.latitude, longitude: stop.longitude)) {
+                    Annotation("", coordinate: CLLocationCoordinate2D(latitude: stop.latitude, longitude: stop.longitude)) {
                         Button {
                             Task { await viewModel.selectStop(stop, centerMap: true) }
                         } label: {
-                            ZStack {
+                            VStack(spacing: 2) {
+                                HStack(spacing: 4) {
+                                    Image(systemName: isFavorite ? "star.fill" : "truck.box.fill")
+                                        .font(.system(size: isSelected ? 11 : 10, weight: .bold))
+                                    Text(stop.arrivalTime)
+                                        .font(.system(size: isSelected ? 13 : 11, weight: .bold, design: .rounded))
+                                        .monospacedDigit()
+                                }
+                                .padding(.horizontal, isSelected ? 10 : 8)
+                                .padding(.vertical, isSelected ? 6 : 4)
+                                .background(
+                                    isSelected
+                                        ? Color.accentColor
+                                        : (isFavorite ? Color.orange : Color(.systemBackground)),
+                                    in: Capsule()
+                                )
+                                .foregroundStyle(isSelected || isFavorite ? .white : .primary)
+                                .overlay(
+                                    Capsule()
+                                        .stroke(isSelected ? Color.white : Color.accentColor.opacity(0.35), lineWidth: isSelected ? 2 : 1)
+                                )
+                                .shadow(color: .black.opacity(isSelected ? 0.28 : 0.16), radius: isSelected ? 6 : 3, y: 2)
+
+                                // Tiny pointer dot anchored to exact coordinate
                                 Circle()
-                                    .fill(isSelected ? Color.accentColor : (isFavorite ? Color.orange : Color(.systemBackground)))
-                                    .frame(width: isSelected ? 36 : 28, height: isSelected ? 36 : 28)
-                                    .shadow(color: .black.opacity(0.18), radius: 4, y: 2)
-                                Image(systemName: isFavorite ? "star.fill" : "trash.fill")
-                                    .font(.system(size: isSelected ? 15 : 12, weight: .semibold))
-                                    .foregroundStyle(isSelected || isFavorite ? .white : .primary)
+                                    .fill(isSelected ? Color.accentColor : Color(.systemBackground))
+                                    .frame(width: 7, height: 7)
+                                    .overlay(Circle().stroke(Color.accentColor, lineWidth: 1.5))
                             }
+                            .scaleEffect(isSelected ? 1.08 : 1.0)
+                            .animation(.spring(response: 0.25, dampingFraction: 0.78), value: isSelected)
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("\(stop.name)，表定 \(stop.arrivalTime)")
+                        .accessibilityLabel("第 \(index + 1) 近清運點 \(stop.name)，表定 \(stop.arrivalTime)")
                     }
                 }
 
-                // Live GPS trucks (rendered only when live feed is active)
-                if let trucks = viewModel.liveSnapshot?.trucks {
-                    ForEach(trucks) { truck in
-                        Annotation(truck.car, coordinate: CLLocationCoordinate2D(latitude: truck.lat, longitude: truck.lng)) {
-                            ZStack {
-                                Circle()
-                                    .fill(Color.yellow)
-                                    .frame(width: 34, height: 34)
-                                    .overlay(Circle().stroke(Color.white, lineWidth: 2))
-                                    .shadow(radius: 3)
-                                Image(systemName: "truck.box.fill")
-                                    .font(.system(size: 14, weight: .bold))
-                                    .foregroundStyle(.black)
-                            }
+                // Live GPS trucks within 3 km (rendered only when live feed is active)
+                ForEach(viewModel.visibleLiveTrucks) { truck in
+                    Annotation(truck.car, coordinate: CLLocationCoordinate2D(latitude: truck.lat, longitude: truck.lng)) {
+                        ZStack {
+                            Circle()
+                                .fill(Color.yellow)
+                                .frame(width: 32, height: 32)
+                                .overlay(Circle().stroke(Color.white, lineWidth: 2))
+                                .shadow(radius: 3)
+                            Image(systemName: "truck.box.fill")
+                                .font(.system(size: 13, weight: .bold))
+                                .foregroundStyle(.black)
                         }
                     }
                 }
@@ -56,9 +78,9 @@ struct MapHomeView: View {
             }
             .ignoresSafeArea()
 
-            // 2. Minimal Floating Top Controls + Conditional Holiday/Typhoon Banner
-            VStack(spacing: 10) {
-                HStack(spacing: 10) {
+            // 2. Minimal Floating Top Controls + Status Pill + Conditional Holiday/Typhoon Banner
+            VStack(spacing: 8) {
+                HStack(spacing: 8) {
                     // Quick City Picker Pill
                     Menu {
                         ForEach(CityCode.allCases) { city in
@@ -92,6 +114,7 @@ struct MapHomeView: View {
                             Text("搜尋清運點或地址")
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
+                                .lineLimit(1)
                             Spacer()
                         }
                         .padding(.horizontal, 14)
@@ -105,14 +128,21 @@ struct MapHomeView: View {
                     Button {
                         Task { await viewModel.locateUserAndSelectNearest() }
                     } label: {
-                        Image(systemName: "location.fill")
-                            .font(.subheadline.weight(.semibold))
-                            .frame(width: 40, height: 40)
-                            .background(.ultraThinMaterial, in: Circle())
-                            .shadow(color: .black.opacity(0.08), radius: 6, y: 2)
+                        Group {
+                            if viewModel.isLocatingUser {
+                                ProgressView()
+                                    .controlSize(.small)
+                            } else {
+                                Image(systemName: "location.fill")
+                                    .font(.subheadline.weight(.semibold))
+                            }
+                        }
+                        .frame(width: 40, height: 40)
+                        .background(.ultraThinMaterial, in: Circle())
+                        .shadow(color: .black.opacity(0.08), radius: 6, y: 2)
                     }
                     .foregroundStyle(.primary)
-                    .accessibilityLabel("尋找離我最近的清運點")
+                    .accessibilityLabel("重新定位附近 5 個未過站清運點")
 
                     // Settings Button
                     Button {
@@ -128,19 +158,40 @@ struct MapHomeView: View {
                     .accessibilityLabel("設定")
                 }
 
-                // Special Holiday / Typhoon Alert Banner (hidden on normal days to keep UI uncluttered)
+                // Subtle non-blocking status pill showing 5-stop filter state
+                if viewModel.isLocatingUser || viewModel.isLoadingCity {
+                    HStack(spacing: 6) {
+                        ProgressView()
+                            .controlSize(.mini)
+                        Text(viewModel.isLocatingUser ? "正在自動定位附近未過站清運點…" : "載入\(viewModel.selectedCity.displayName)清運點…")
+                            .font(.caption.weight(.medium))
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .shadow(color: .black.opacity(0.06), radius: 4, y: 2)
+                } else if !viewModel.hasUpcomingToday && !viewModel.nearbyUpcomingStops.isEmpty {
+                    Text("今日已無未過站班次・顯示下次最近 5 站")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(.ultraThinMaterial, in: Capsule())
+                }
+
+                // Special Holiday / Typhoon Alert Banner
                 if let banner = viewModel.activeSpecialBanner {
                     SpecialAlertBannerView(banner: banner)
                 }
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, 14)
             .padding(.top, 8)
         }
         // 3. Persistent Apple Maps–style 3-Detent Bottom Sheet
         .sheet(isPresented: .constant(true)) {
             StopSummarySheetContent(viewModel: viewModel)
-                .presentationDetents([.height(170), .fraction(0.46), .large], selection: $selectedDetent)
-                .presentationBackgroundInteraction(.enabled(upThrough: .fraction(0.46)))
+                .presentationDetents([.height(176), .fraction(0.48), .large], selection: $selectedDetent)
+                .presentationBackgroundInteraction(.enabled(upThrough: .fraction(0.48)))
                 .presentationDragIndicator(.visible)
                 .presentationCornerRadius(26)
                 .interactiveDismissDisabled()
